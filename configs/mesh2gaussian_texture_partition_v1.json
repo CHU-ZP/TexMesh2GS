@@ -1,0 +1,53 @@
+{
+  "version": "mesh2gaussian_texture_partition_v1_20261207",
+  "method": "texture_partition_tensor_v1",
+  "algorithm": {
+    "split_threshold": 1e-05,
+    "geometry_weight": 1.0,
+    "texture_weight": 1.0,
+    "sigma_multiplier": 2.25166604983954,
+    "opacity": 0.99,
+    "boundary_level": 3,
+    "max_leaf_area_ratio": 0.0001,
+    "min_face_area_ratio": 3e-06,
+    "normalization_alpha": 0.5,
+    "face_sampling_mode": "probabilistic",
+    "face_sampling_seed": 0,
+    "extent_aware_area_limit": true,
+    "extent_normalization_alpha": 0.5,
+    "max_leaf_aspect_ratio": null,
+    "aspect_min_extent_ratio": null,
+    "defer_forced_texture": true,
+    "geometry_multi_cut": false
+  },
+  "backend_default": "auto",
+  "cpu_acceleration": {
+    "native_texture": true,
+    "native_geometry": true,
+    "certified_leaf_quadrature": true,
+    "partition_workers": 1,
+    "buffered_writes": true,
+    "cuda_geometry": false,
+    "cuda_leaf_colors": false,
+    "cuda_texture_queries": false,
+    "cuda_pyramid": false,
+    "bulk_leaf_assembly": false,
+    "cuda_direct_sampling": false,
+    "cuda_frames_pack": false
+  },
+  "cuda_acceleration": {
+    "native_texture": true,
+    "native_geometry": true,
+    "certified_leaf_quadrature": true,
+    "partition_workers": 1,
+    "buffered_writes": true,
+    "cuda_geometry": true,
+    "cuda_leaf_colors": true,
+    "cuda_texture_queries": true,
+    "cuda_pyramid": true,
+    "bulk_leaf_assembly": true,
+    "cuda_direct_sampling": true,
+    "cuda_frames_pack": true
+  },
+  "entry": "run_mesh2gaussian.sh SCENE.blend OUTPUT_DIRECTORY [--device auto|cpu|cuda]"
+}

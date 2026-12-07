@@ -1,0 +1,22 @@
+"""SH0 PLY layout and source hashing."""
+import hashlib
+from pathlib import Path
+import numpy as np
+
+ATTRIBUTES = ['x', 'y', 'z', 'nx', 'ny', 'nz', 'f_dc_0', 'f_dc_1', 'f_dc_2',
+              'opacity', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3']
+DTYPE = np.dtype([(key, '<f4') for key in ATTRIBUTES])
+SH_C0 = 0.28209479177387814
+
+def _write_ply_header(path: Path, count: int) -> np.memmap:
+    header = ('ply\nformat binary_little_endian 1.0\n' + f'element vertex {count}\n' +
+              ''.join(f'property float {key}\n' for key in ATTRIBUTES) + 'end_header\n').encode('ascii')
+    with path.open('wb') as stream:
+        stream.write(header)
+        stream.truncate(len(header) + count * DTYPE.itemsize)
+    return np.memmap(path, mode='r+', dtype=DTYPE, offset=len(header), shape=(count,))
+
+
+def digest(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
