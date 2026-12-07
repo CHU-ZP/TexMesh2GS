@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "texmesh2gs"
-version = "1.0.0"
+version = "1.1.0"
 description = "Training-free textured-mesh to 3D Gaussian initialization with CPU and CUDA backends"
 readme = "README.md"
 license = "GPL-3.0-only"

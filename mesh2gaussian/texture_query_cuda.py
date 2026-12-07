@@ -32,11 +32,12 @@ def library():
     l.m2g_query_copy_level.argtypes=[V,I,V,ct.c_size_t];l.m2g_query_copy_level.restype=I
     l.m2g_query_destroy.argtypes=[V];l.m2g_query_destroy.restype=None
     l.m2g_query_batch.argtypes=[V,V,V,I,V,V];l.m2g_query_batch.restype=I
+    l.m2g_query_colors.argtypes=[V,V,V,I,V];l.m2g_query_colors.restype=I
     return l
 
 class CudaPyramid:
     def __init__(self,pyramid):
-        self.handle=None;self.lib=library()
+        self.handle=None;self.lib=library();self.scratch_bytes=0
         levels=[np.ascontiguousarray(x,np.float32) for x in pyramid.levels]
         p=(V*len(levels))(*(ptr(x) for x in levels))
         h=np.array([x.shape[0] for x in levels],np.int32);w=np.array([x.shape[1] for x in levels],np.int32)
@@ -44,7 +45,7 @@ class CudaPyramid:
         if not self.handle:raise RuntimeError('CUDA texture pyramid upload: '+self.lib.m2g_query_error().decode())
     @classmethod
     def from_rgb(cls,rgb,boundary_level):
-        self=cls.__new__(cls);self.handle=None;self.lib=library()
+        self=cls.__new__(cls);self.handle=None;self.lib=library();self.scratch_bytes=0
         rgb=np.ascontiguousarray(rgb,np.float32)
         if rgb.ndim!=3 or rgb.shape[-1]!=3:raise ValueError('Invalid CUDA RGB texture')
         self.handle=self.lib.m2g_query_create_rgb(ptr(rgb),rgb.shape[0],rgb.shape[1],boundary_level,ptr(QUAD_WEIGHT))
@@ -64,12 +65,22 @@ class CudaPyramid:
     def query(self,leaves,mappings):
         leaves=np.ascontiguousarray(leaves,dtype=LEAF_DTYPE);mappings=np.ascontiguousarray(mappings,np.float64)
         n=len(leaves)
+        self.scratch_bytes=max(self.scratch_bytes,n*(LEAF_DTYPE.itemsize+6*8+7*8+4))
         if mappings.shape!=(n,6):raise ValueError('Invalid CUDA texture mappings')
         out=np.empty((n,7),np.float64);modes=np.empty(n,np.int32)
         if n:
             rc=self.lib.m2g_query_batch(self.handle,ptr(leaves),ptr(mappings),n,ptr(out),ptr(modes))
             if rc:raise RuntimeError('CUDA texture query: '+self.lib.m2g_query_error().decode())
         return out,modes
+    def colors(self,leaves,mappings):
+        leaves=np.ascontiguousarray(leaves,dtype=LEAF_DTYPE);mappings=np.ascontiguousarray(mappings,np.float64)
+        n=len(leaves)
+        if mappings.shape!=(n,6):raise ValueError('Invalid CUDA color mappings')
+        self.scratch_bytes=max(self.scratch_bytes,n*(LEAF_DTYPE.itemsize+6*8+7*8+4))
+        out=np.empty((n,3),np.float64)
+        if n and self.lib.m2g_query_colors(self.handle,ptr(leaves),ptr(mappings),n,ptr(out)):
+            raise RuntimeError('CUDA resident colors: '+self.lib.m2g_query_error().decode())
+        return out
 
 def cached_pyramid(pyramid):
     """Device resources follow the existing bounded per-image CPU cache lifetime."""
@@ -90,6 +101,7 @@ class LazyCudaPyramid:
     def nbytes(self):
         n=0
         if self.gpu is not None:
+            n+=self.gpu.scratch_bytes
             h,w=self.rgb.shape[:2];level=0
             while True:
                 n+=h*w*7*4

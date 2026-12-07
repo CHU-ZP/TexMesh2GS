@@ -40,6 +40,8 @@ def library():
     l.m2g_cuda_geometry.restype=I
     l.m2g_cuda_colors.argtypes=[V,V,I,V,I,I,V,V];l.m2g_cuda_colors.restype=I
     l.m2g_cuda_direct_colors.argtypes=[V,I,V,I,I,V,V];l.m2g_cuda_direct_colors.restype=I
+    l.m2g_cuda_local_split.argtypes=[V,V,V,V,I,D,D,V,V,V,V]
+    l.m2g_cuda_local_split.restype=I
     return l
 def ptr(a):return a.ctypes.data
 def check(l,rc):

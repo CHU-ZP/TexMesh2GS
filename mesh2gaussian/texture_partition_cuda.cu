@@ -199,3 +199,86 @@ extern "C" int m2g_cuda_direct_colors(const double* uv,int n,const float* textur
   ck(cudaGetLastError());c.get(out,size_t(n)*3);return 0;
  }catch(const std::exception& e){last_error=e.what();return -1;}
 }
+
+// Covariance-weighted local texture cuts. Each input leaf produces exactly two
+// ordered children or a status requiring the reference original-face CPU path.
+namespace {
+__device__ bool cov_axes(const double* m,P& major,P& minor,double& lmax,double& lmin){
+    double a=m[3],b=m[4],d=m[5],gap=hypot(a-d,2.*b);
+    if(!isfinite(gap)||gap<=1e-12*fmax(a+d,1e-300)||fabs(a-d)<=1e-12*gap)return false;
+    lmax=.5*(a+d+gap);lmin=.5*(a+d-gap);
+    major=a>d?P{lmax-d,b}:P{b,lmax-a};
+    double n=hypot(major.x,major.y);if(!(n>0.))return false;
+    major.x/=n;major.y/=n;minor={-major.y,major.x};
+    return isfinite(lmax)&&isfinite(lmin)&&lmax>0.;
+}
+__device__ double aspect_m(const double* m){
+    double a=m[3],b=m[4],d=m[5],gap=hypot(a-d,2.*b);
+    double hi=fmax(.5*(a+d+gap),1e-300),lo=fmax(.5*(a+d-gap),fmax(hi*1e-16,1e-300));
+    return sqrt(hi/lo);
+}
+__device__ double importance(P e,double lam,const double* J,const double* S){
+    double u=J[0]*e.x+J[1]*e.y,v=J[2]*e.x+J[3]*e.y;
+    return fmax(lam,0.)*fmax(S[4]*u*u+2.*S[5]*u*v+S[6]*v*v,0.);
+}
+__device__ bool cut_local(const Leaf& in,P dir,double min_child,Leaf& left,Leaf& right){
+    const Node& p=in.node;
+    if((fabs(dir.x)>=fabs(dir.y)?dir.x:dir.y)<0.){dir.x=-dir.x;dir.y=-dir.y;}
+    double lo=dot(p.p[0],dir),hi=lo;
+    for(int k=1;k<p.n;++k){double x=dot(p.p[k],dir);lo=fmin(lo,x);hi=fmax(hi,x);}
+    double cut=(lo+hi)*.5;
+    if(!clip(p,dir,cut,left.node)||!clip(p,{-dir.x,-dir.y},-cut,right.node))return false;
+    if(fmin(area(left.node),area(right.node))<min_child*in.m[0])return false;
+    if(!moments(left.node,left.m)||!moments(right.node,right.m))return false;
+    if(fabs(left.m[0]+right.m[0]-in.m[0])>1e-9*in.m[0])return false;
+    right.node.key=p.key|(uint64_t(1)<<(63-p.depth));
+    return true;
+}
+__global__ void local_split_kernel(const Leaf* src,const double* mappings,const double* stats,
+        const uint8_t* is_texture,int n,double min_child,double guard,
+        Leaf* dst,int* status,int* guards,int* directions){
+    int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;
+    const Leaf& p=src[i];
+    status[i]=0;guards[i]=0;directions[i]=0;
+    P major,minor;double hi,lo;
+    if(p.node.depth>=62||!cov_axes(p.m,major,minor,hi,lo)){status[i]=1;return;}
+    bool choose_minor=false;
+    if(is_texture[i]){
+        double ar=aspect_m(p.m);
+        if(fabs(ar-guard)<=1e-10*guard){status[i]=2;return;}
+        if(ar>guard)guards[i]=1;
+        else{
+            double a=importance(major,hi,mappings+6*i,stats+7*i);
+            double b=importance(minor,lo,mappings+6*i,stats+7*i);
+            if(!isfinite(a)||!isfinite(b)||fabs(a-b)<=1e-10*fmax(fmax(a,b),1e-300)){status[i]=3;return;}
+            choose_minor=b>a;
+        }
+    }
+    Leaf l,r;
+    if(choose_minor){
+        ++directions[i];
+        bool ok=cut_local(p,minor,min_child,l,r);
+        if(ok){
+            double ar=fmax(aspect_m(l.m),aspect_m(r.m));
+            if(fabs(ar-guard)<=1e-10*guard){status[i]=2;return;}
+            if(ar<=guard){dst[2*i]=l;dst[2*i+1]=r;return;}
+        }
+        guards[i]=1;
+    }
+    ++directions[i];
+    if(!cut_local(p,major,min_child,l,r)){status[i]=4;return;}
+    dst[2*i]=l;dst[2*i+1]=r;
+}
+}
+extern "C" int m2g_cuda_local_split(const void* src,const double* mappings,const double* stats,
+        const uint8_t* is_texture,int n,double min_child,double guard,
+        void* dst,int* status,int* guards,int* directions){
+    try{
+        Dev<Leaf> in,out;Dev<double> jm,st;Dev<uint8_t> mode;Dev<int> rc,g,d;
+        in.put((const Leaf*)src,n);jm.put(mappings,size_t(n)*6);st.put(stats,size_t(n)*7);mode.put(is_texture,n);
+        out.reserve(size_t(n)*2);rc.reserve(n);g.reserve(n);d.reserve(n);
+        if(n)local_split_kernel<<<(n+127)/128,128>>>(in.p,jm.p,st.p,mode.p,n,min_child,guard,out.p,rc.p,g.p,d.p);
+        ck(cudaGetLastError());out.get((Leaf*)dst,size_t(n)*2);rc.get(status,n);g.get(guards,n);d.get(directions,n);
+        return 0;
+    }catch(const std::exception& e){last_error=e.what();return 1;}
+}

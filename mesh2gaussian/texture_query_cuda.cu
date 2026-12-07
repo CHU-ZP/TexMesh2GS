@@ -32,6 +32,7 @@ struct Pyramid{
  std::vector<std::unique_ptr<Dev<float>>> values;
  std::vector<std::unique_ptr<Dev<double>>> prefixes;
  Dev<Level> levels;Dev<double> weights;
+ Dev<Leaf> scratch_leaves;Dev<double> scratch_maps,scratch_result;Dev<int> scratch_modes;
  int n=0,h=0,w=0,boundary=0;
 };
 __global__ void base_stats_kernel(const float* rgb,int h,int w,float* stats){
@@ -305,8 +306,45 @@ extern "C" int m2g_query_batch(void* ptr,const void* leaves,const double* maps,i
  try{
   if(count<=0)return 0;
   Pyramid* p=(Pyramid*)ptr;if(!p)throw std::runtime_error("Null pyramid");
-  Dev<Leaf> d;Dev<double> j,r;Dev<int> m;d.put((const Leaf*)leaves,count);j.put(maps,size_t(count)*6);r.reserve(size_t(count)*NC);m.reserve(count);
+  auto& d=p->scratch_leaves;auto& j=p->scratch_maps;auto& r=p->scratch_result;auto& m=p->scratch_modes;
+  d.put((const Leaf*)leaves,count);j.put(maps,size_t(count)*6);r.reserve(size_t(count)*NC);m.reserve(count);
   query_kernel<<<(count+127)/128,128>>>(d.p,j.p,count,p->levels.p,p->n,p->w,p->h,p->boundary,p->weights.p,r.p,m.p);
   ck(cudaGetLastError());r.get(out,size_t(count)*NC);m.get(modes,count);return 0;
+ }catch(const std::exception& e){last_error=e.what();return -1;}
+}
+
+// Read RGB directly from the already resident level-zero texture. This uses
+// the same polygon fan and seven-point quadrature as the ordinary color kernel.
+namespace {
+__global__ void resident_color(const Leaf* leaves,const double* maps,int n,const Level* levels,const double* weights,double* colors){
+ int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;
+ const Node& p=leaves[i].node;const double* J=maps+i*6;
+ const double bary[7][3]={{1./3,1./3,1./3},{.059715871789770,.470142064105115,.470142064105115},
+ {.470142064105115,.059715871789770,.470142064105115},{.470142064105115,.470142064105115,.059715871789770},
+ {.797426985353087,.101286507323456,.101286507323456},{.101286507323456,.797426985353087,.101286507323456},
+ {.101286507323456,.101286507323456,.797426985353087}};
+ double mass=0.;for(int j=1;j+1<p.n;++j)mass+=.5*fabs(cross(sub(p.p[j],p.p[0]),sub(p.p[j+1],p.p[0])));
+ double sums[3]={0.,0.,0.};
+ for(int j=1;j+1<p.n;++j){
+  P v[3]={p.p[0],p.p[j],p.p[j+1]};
+  double a=.5*fabs(cross(sub(v[1],v[0]),sub(v[2],v[0])))/mass;
+  P u[3];for(int k=0;k<3;++k)u[k]=map_uv(v[k],J);
+  for(int q=0;q<7;++q){
+   double x=(bary[q][0]*u[0].x+bary[q][1]*u[1].x)+bary[q][2]*u[2].x;
+   double y=(bary[q][0]*u[0].y+bary[q][1]*u[1].y)+bary[q][2]*u[2].y,values[NC];
+   bilinear(levels[0],x,y,values);for(int k=0;k<3;++k)sums[k]+=(a*weights[q])*values[k];
+  }
+ }
+ for(int k=0;k<3;++k)colors[3*i+k]=sums[k];
+}
+}
+extern "C" int m2g_query_colors(void* ptr,const void* leaves,const double* maps,int count,double* out){
+ try{
+  if(count<=0)return 0;
+  Pyramid* p=(Pyramid*)ptr;if(!p)throw std::runtime_error("Null pyramid");
+  auto& d=p->scratch_leaves;auto& j=p->scratch_maps;auto& r=p->scratch_result;
+  d.put((const Leaf*)leaves,count);j.put(maps,size_t(count)*6);r.reserve(size_t(count)*3);
+  resident_color<<<(count+127)/128,128>>>(d.p,j.p,count,p->levels.p,p->weights.p,r.p);
+  ck(cudaGetLastError());r.get(out,size_t(count)*3);return 0;
  }catch(const std::exception& e){last_error=e.what();return -1;}
 }

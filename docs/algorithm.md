@@ -1,4 +1,4 @@
-# TexMesh2GS v1 algorithm
+# TexMesh2GS algorithm
 
 TexMesh2GS fits one Gaussian to each region after subdividing the input triangles. It uses each region's covariance to measure how far the region extends along its two main directions.
 
@@ -26,9 +26,21 @@ E(R) = (A_R / L_s^2) * (trace(C_R) / L_s^2 + v_R).
 
 The region is subdivided if its error exceeds $10^{-5}$, its area exceeds $10^{-4} L_s^2$, or its equivalent major-axis squared extent $12\lambda_{\max}(C_R)$ exceeds $10^{-4} L_s L_m$.
 
-When the extent constraint forces subdivision, the primary cut is perpendicular to the major covariance axis at the midpoint of the projected interval. For texture-driven subdivision, the candidate cut normals come from eigenvectors of the texture structure tensor in tangent coordinates and the major covariance axis. Each direction is tested at 35%, 50% and 65% of the projected interval. The selected cut minimizes the sum of the child errors. The minimum child-area fraction is 0.05.
+When the extent constraint forces subdivision, the cut is perpendicular to the major covariance axis at the midpoint of the projected interval. The initializer also measures the mean channel variance $v_d$ of the sRGB texture. If both $A_R$ and $12\lambda_{\max}(C_R)$ exceed $10^{-5}L_sL_m$, the local texture criterion triggers subdivision when $\sqrt{v_d}>8/255$.
 
-Polygon moments are evaluated in the tangent plane. Texture statistics use a sum pyramid of RGB, squared RGB norm, and the three unique entries of the image-gradient structure tensor. The query uses clipped UV regions, repeat wrapping and level-zero texel-area integration; coarser levels use the fixed subrow quadrature rule. If the RGB variance upper bound already certifies that a region meets all stopping criteria, seven-point quadrature supplies its mean color.
+## Covariance-weighted texture cuts
+
+Let $u_i$ and $\lambda_i$ be the eigenvectors and eigenvalues of $C_R$. The display-space texture structure tensor $S_R$ measures image-gradient energy in tangent-plane coordinates. For subdivision triggered by the local texture criterion, the initializer selects the cut normal $u_i$ with the largest score
+
+$$
+w_i=\lambda_i\max(0,u_i^T S_R u_i).
+$$
+
+The score estimates how much each geometric direction contributes to color variation across the region. The cut passes through the midpoint of the projected interval. If the region has a covariance-based aspect ratio above 4, the initializer uses the major covariance axis as the cut normal. A candidate with the minor axis as its normal is replaced by a cut normal to the major axis if either child would have an aspect ratio above 4 or if the cut would leave a child with less than 5% of the parent area.
+
+When the original error criterion triggers a split without the local texture criterion, the initializer retains the candidate search over texture structure eigenvectors and the major covariance axis at 35%, 50% and 65% of the projected interval. It selects the cut that minimizes the sum of the child errors.
+
+Polygon moments are evaluated in the tangent plane. Texture statistics use a sum pyramid of RGB, squared RGB norm, and the three unique entries of the image-gradient structure tensor. The query uses clipped UV regions, repeat wrapping and level-zero texel-area integration; coarser levels use the fixed subrow quadrature rule. If the RGB variance upper bound certifies that a region meets the original error and geometry limits, seven-point quadrature can supply its mean color once the local texture criterion is also satisfied. CUDA batches polygon subdivision, texture statistics and Gaussian fitting. Numerically ambiguous decisions near the subdivision thresholds are recomputed with the CPU reference, including the complete source-triangle recursion when needed.
 
 ## Gaussian fitting
 
@@ -44,4 +56,4 @@ The normal scale is $10^{-7}$ times the smaller tangent scale. If the minor tang
 
 The source triangle index and the first two barycentric coordinates of the centroid are written with every Gaussian. The source geometry and UV metadata retain every nondegenerate evaluated triangle, including unsampled triangles, and record the original loop-triangle indices.
 
-The complete fixed parameter set is in [the v1 configuration](../configs/mesh2gaussian_texture_partition_v1.json).
+The complete fixed parameter set is in [the covariance configuration](../configs/texmesh2gs_covariance_exact_v1.json).

@@ -1,6 +1,6 @@
 # TexMesh2GS
 
-TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It subdivides triangles using geometry and texture statistics.
+TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It subdivides triangles using geometry, local texture variation, and covariance-weighted cut directions. CPU and CUDA backends use the same fixed parameters.
 
 Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2Splat](https://github.com/electronicarts/mesh2splat).
 

@@ -2,7 +2,7 @@
 import argparse,json
 from . import __version__
 from pathlib import Path
-from .texture_partition_v1 import initialize_mesh2gaussian,VERSION
+from .texture_partition_covariance import initialize_mesh2gaussian,VERSION
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

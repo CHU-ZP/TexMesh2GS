@@ -144,7 +144,21 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
         max_leaf_aspect_ratio=None,aspect_min_extent_ratio=None,defer_forced_texture=False,
         native_texture=True,native_geometry=True,certified_leaf_quadrature=True,
         geometry_multi_cut=False,partition_workers=1,cuda_geometry=False,cuda_leaf_colors=False,cuda_texture_queries=False,
-        cuda_pyramid=False,bulk_leaf_assembly=False,buffered_writes=False,cuda_direct_sampling=False,cuda_frames_pack=False,initializer_profile=None):
+        cuda_pyramid=False,bulk_leaf_assembly=False,buffered_writes=False,cuda_direct_sampling=False,cuda_frames_pack=False,initializer_profile=None,
+        experiment_direction='legacy',local_texture_rms=None,local_texture_min_extent_ratio=3e-6,local_aspect_guard=4.,cuda_local_refinement=False):
+    from .weighted_integration import WeightedLegacyPartition,display_gate,root_gate
+    from .direction import DirectionSettings,DirectionPartition
+    from .local_partition import DisplayCache
+    from .local_cuda import CudaDisplayCache,refine,geometry_refine,root_leaves
+    if cuda_local_refinement and (not cuda_geometry or experiment_direction!='balanced'):
+        raise ValueError('CUDA local refinement requires the balanced CUDA mode')
+    if experiment_direction not in ('legacy','balanced_only','dominant','balanced'):
+        raise ValueError('Invalid experiment direction')
+    local_enabled=local_texture_rms is not None
+    if local_enabled != (experiment_direction in ('dominant','balanced')):
+        raise ValueError('Local modes require local texture RMS')
+    if local_enabled and partition_workers!=1:
+        raise ValueError('Local experimental path currently uses one CPU worker')
     source=Path(source).resolve(strict=True);output=Path(output_dir).resolve()
     if output.exists():raise FileExistsError(f'Output already exists: {output}')
     if not np.isfinite(sigma_multiplier) or sigma_multiplier<=0 or not 0<opacity<1:
@@ -194,14 +208,17 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
         geometry_s=time.perf_counter()-tick
         bounds=np.asarray(geometry['source_bounds'],np.float64)
         scale_squared=float(np.square(bounds[1]-bounds[0]).sum())
-        base_settings=PartitionSettings(scale_squared,split_threshold,geometry_weight,texture_weight,
+        settings_cls=DirectionSettings if local_enabled else PartitionSettings
+        local_options=dict(local_texture_rms=local_texture_rms,local_texture_min_extent_ratio=local_texture_min_extent_ratio,
+                           direction_mode=experiment_direction,aspect_guard=local_aspect_guard) if local_enabled else {}
+        base_settings=settings_cls(scale_squared,split_threshold,geometry_weight,texture_weight,
                                    max_leaf_area_ratio=max_leaf_area_ratio,
                                    extent_aware_area_limit=extent_aware_area_limit,
                                    max_leaf_aspect_ratio=max_leaf_aspect_ratio,
                                    aspect_min_extent_ratio=aspect_min_extent_ratio,
                                    defer_forced_texture=defer_forced_texture,
                                    native_geometry=native_geometry,certified_leaf_quadrature=certified_leaf_quadrature,
-                                   geometry_multi_cut=geometry_multi_cut)
+                                   geometry_multi_cut=geometry_multi_cut,**local_options)
         refs=(mixed_reference_scale_squared(tri,groups,scale_squared,normalization_alpha)
               if min_face_area_ratio is not None else None)
         extent_refs=(mixed_reference_scale_squared(tri,groups,scale_squared,extent_normalization_alpha)
@@ -217,6 +234,17 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
                              face_sampling_mode,face_sampling_seed,uv,color_enabled=cuda_leaf_colors,query_enabled=cuda_texture_queries,frame_cache=frame_cache)
         from .blend import load_texture
         cache=TextureCache(load_texture,boundary_level=boundary_level,native=native_texture,cuda_pyramid=cuda_pyramid)
+        display_cls=CudaDisplayCache if cuda_local_refinement else DisplayCache
+        display_cache=display_cls(boundary_level=boundary_level,native=native_texture) if local_enabled else None
+        cuda_local_stats={'status_counts':{},'runtime_failures':[]}
+        def record_local(batch):
+            for k,v in batch.timing.items():
+                if k=='status_counts':
+                    for code,n in v.items():cuda_local_stats[k][code]=cuda_local_stats[k].get(code,0)+n
+                else:cuda_local_stats[k]=cuda_local_stats.get(k,0)+v
+        weighted_calls=local_splits=local_only=guard_fallbacks=0
+        local_gate_queries=local_gate_invalid=local_gate_blocked_roots=local_cpu_faces=0
+        local_gate_seconds=0.
         count=split_faces=direct_faces=partitioned_faces=splits=region_evaluations=directions=stops=frozen=0
         max_leaf_error=max_leaf_area=max_leaf_extent=max_points=0;surface_area=0.;tex_query_count=0;tex_fallback_count=0
         area_limit_splits=area_only_splits=sampled_faces=0
@@ -243,6 +271,33 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
                 const=srgb_to_linear(np.asarray(group['color'],np.float64)).clip(0,1)
                 rgb,pyramid=cache.get(image) if image is not None else (None,None)
                 if gpu is not None:gpu.prepare_group(first,last,rgb,settings)
+                display=None;refined_geometry=None
+                blocked=np.empty(0,np.int32)
+                if gpu is not None and rgb is not None and local_enabled:
+                    ts=time.perf_counter()
+                    left,right=np.searchsorted(gpu.ids,[first,last])
+                    ls,le=gpu.offsets[[left,right]]
+                    leaf_gpu=gpu.leaves[ls:le];m_gpu=leaf_gpu['moment']
+                    active=settings.local_active(gpu._cov(m_gpu),m_gpu[:,0])
+                    candidate=leaf_gpu[active]
+                    if len(candidate):
+                        display=display_cache.get(image,rgb)
+                        owners=candidate['root']
+                        bad,invalid=display_gate(display,candidate,gpu.local[owners],gpu.uv[owners],local_texture_rms)
+                        local_gate_queries+=len(candidate);local_gate_invalid+=invalid
+                        blocked=np.unique(owners[bad])
+                        local_gate_blocked_roots+=len(blocked)
+                        # Existing geometry/terminal color path remains valid only
+                        # when every local leaf passes the additional RMS test.
+                        gpu.group_prepared[blocked]=False
+                    local_gate_seconds+=time.perf_counter()-ts
+                    if cuda_local_refinement and len(blocked):
+                        if pyramid is None:rgb,pyramid=cache.get(image,need_pyramid=True)
+                        try:
+                            refined_geometry=geometry_refine(gpu,blocked,rgb,pyramid,display,settings,tri)
+                            record_local(refined_geometry)
+                        except RuntimeError as exc:
+                            cuda_local_stats['runtime_failures'].append(str(exc))
                 q0=pyramid.queries if pyramid is not None else 0
                 f0=pyramid.fallback_queries if pyramid is not None else 0
                 if gpu is not None and rgb is not None and gpu.has_queries(first,last):
@@ -275,15 +330,50 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
                     # texture, avoiding per-face hierarchy traversal.
                     upper=settings.error(a,cov,.25 if rgb is not None else 0.)
                     direct=~settings.needs_split(a,upper,cov)
+                    refined_direct=None
+                    if local_enabled and rgb is not None:
+                        ts=time.perf_counter()
+                        candidate=np.flatnonzero(direct & settings.local_active(cov,a))
+                        if len(candidate):
+                            if display is None:display=display_cache.get(image,rgb)
+                            bad,invalid=root_gate(display,loc[candidate],u[candidate],a[candidate],mean[candidate],cov[candidate],local_texture_rms,gpu is not None)
+                            direct[candidate[bad]]=False
+                            local_gate_queries+=len(candidate);local_gate_invalid+=invalid
+                            local_gate_blocked_roots+=int(bad.sum())
+                        local_gate_seconds+=time.perf_counter()-ts
+                        if cuda_local_refinement and len(candidate) and bad.any():
+                            ids=candidate[bad]
+                            if pyramid is None:rgb,pyramid=cache.get(image,need_pyramid=True)
+                            try:
+                                initial=root_leaves(loc[ids],a[ids],mean[ids],cov[ids])
+                                refined_direct=refine(source_ids[ids],initial,loc[ids],u[ids],rgb,pyramid,display,settings,a[ids])
+                                record_local(refined_direct)
+                            except RuntimeError as exc:
+                                cuda_local_stats['runtime_failures'].append(str(exc))
                     direct_faces+=int(direct.sum())
                     if rgb is not None and not direct.all() and pyramid is None:
                         rgb,pyramid=cache.get(image,need_pyramid=True)
                     counts=np.ones(len(t),np.int64);parts={}
                     def process(i):
+                        nonlocal display,local_cpu_faces
+                        if cuda_local_refinement:
+                            batch=refined_direct if refined_geometry is None else refined_geometry
+                            if batch is not None:
+                                result=batch.fit(source_ids[i])
+                                if result is not None:return i,*result
+                            if refined_direct is not None and refined_geometry is not None:
+                                result=refined_direct.fit(source_ids[i])
+                                if result is not None:return i,*result
                         if gpu is not None:
                             result=gpu.fit(source_ids[i],settings,pyramid,const,a[i])
                             if result is not None:return i,*result
-                        part=TrianglePartition(loc[i],settings,pyramid=pyramid,uv=u[i],constant=const)
+                        if local_enabled:
+                            if rgb is not None and display is None:display=display_cache.get(image,rgb)
+                            part=DirectionPartition(loc[i],settings,pyramid=pyramid,uv=u[i],constant=const,display=display)
+                            local_cpu_faces+=1
+                        else:
+                            cls=WeightedLegacyPartition if experiment_direction=='balanced_only' else TrianglePartition
+                            part=cls(loc[i],settings,pyramid=pyramid,uv=u[i],constant=const)
                         return i,part,part.run()
                     pending=np.flatnonzero(~direct);bulk=None;bulk_faces=None
                     if bulk_leaf_assembly and len(pending):
@@ -297,6 +387,28 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
                             extent_only_splits+=bulk.extent_only_splits;deferred_texture_regions+=bulk.deferred_texture_regions
                             certified_leaf_quadrature_count+=bulk.certified_leaf_quadrature_count
                             max_leaf_error=max(max_leaf_error,float(bulk.leaves.error.max()))
+                    local_bulk=[]
+                    if cuda_local_refinement and len(pending):
+                        for batch in (refined_geometry,refined_direct):
+                            if batch is None or not len(pending):continue
+                            x=batch.bulk_fit(source_ids[pending])
+                            if x is None:continue
+                            faces=pending[x.indices];counts[faces]=x.counts
+                            rest=np.ones(len(pending),bool);rest[x.indices]=False;pending=pending[rest]
+                            local_bulk.append((faces,x))
+                            part=x.part
+                            partitioned_faces+=len(faces);split_faces+=int((x.counts>1).sum());splits+=part.splits
+                            region_evaluations+=part.evaluations;directions+=part.directions_tested
+                            stops+=part.numerical_stops
+                            area_limit_splits+=part.area_limit_splits;area_only_splits+=part.area_only_splits
+                            extent_limit_splits+=part.extent_limit_splits;extent_only_splits+=part.extent_only_splits
+                            aspect_limit_splits+=part.aspect_limit_splits;aspect_only_splits+=part.aspect_only_splits
+                            deferred_texture_regions+=part.deferred_texture_regions
+                            certified_leaf_quadrature_count+=part.certified_leaf_quadrature_count
+                            multi_cut_events+=part.multi_cut_events
+                            local_splits+=part.local_texture_splits;local_only+=part.local_only_splits
+                            guard_fallbacks+=part.guard_fallbacks
+                            max_leaf_error=max(max_leaf_error,float(x.leaves.error.max()))
                     results=map(process,pending) if pool is None else pool.map(process,pending)
                     for i,part,leaves in results:
                         counts[i]=len(leaves);parts[int(i)]=leaves
@@ -309,6 +421,10 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
                         deferred_texture_regions+=part.deferred_texture_regions
                         certified_leaf_quadrature_count+=part.certified_leaf_quadrature_count
                         multi_cut_events+=part.multi_cut_events
+                        weighted_calls+=getattr(part,'weighted_calls',0)
+                        local_splits+=getattr(part,'local_texture_splits',0)
+                        local_only+=getattr(part,'local_only_splits',0)
+                        guard_fallbacks+=getattr(part,'guard_fallbacks',0)
                         max_leaf_error=max(max_leaf_error,float(leaves.error.max()) if gpu is not None and isinstance(leaves,LeafArrays)
                                            else max(r.error for r in leaves))
                     if direct.any():
@@ -329,6 +445,11 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
                         dst=np.repeat(bs,bc)+np.arange(int(bc.sum()))-np.repeat(np.cumsum(bc)-bc,bc)
                         m[dst]=bulk.leaves.centers;c[dst]=bulk.leaves.covariance
                         col[dst]=bulk.leaves.colors;leaf[dst]=bulk.leaves.area
+                    for faces,x in local_bulk:
+                        bc=x.counts;bs=offsets[faces]
+                        dst=np.repeat(bs,bc)+np.arange(int(bc.sum()))-np.repeat(np.cumsum(bc)-bc,bc)
+                        m[dst]=x.leaves.centers;c[dst]=x.leaves.covariance
+                        col[dst]=x.leaves.colors;leaf[dst]=x.leaves.area
                     for i,leaves in parts.items():
                         sl=slice(offsets[i],offsets[i+1])
                         if gpu is not None and isinstance(leaves,LeafArrays):
@@ -400,8 +521,21 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
             implementation.update({name:digest(source_dir/name) for name in ('texture_query_cuda.py','texture_query_cuda.cu')})
         if cuda_frames_pack:
             implementation.update({name:digest(source_dir/name) for name in ('texture_pack_cuda.py','texture_pack_cuda.cu')})
-        if initializer_profile is not None:implementation['texture_partition_v1.py']=digest(source_dir/'texture_partition_v1.py')
+        if initializer_profile is not None:
+            implementation['texture_partition_v1.py']=digest(source_dir/'texture_partition_v1.py')
+            if initializer_profile.get('version')=='texmesh2gs_covariance_exact_v1_20261207':
+                implementation['texture_partition_covariance.py']=digest(source_dir/'texture_partition_covariance.py')
+        implementation.update({name:digest(source_dir/name) for name in ('weighted_integration.py','local_partition.py','direction.py','local_cuda.py')})
         report=dict(common,source_sha256=source_hash,source_geometry=geometry,triangles=len(tri),
+                    direction_experiment=experiment_direction,local_texture_rms=local_texture_rms,
+                    local_texture_min_extent_ratio=local_texture_min_extent_ratio if local_enabled else None,
+                    local_aspect_guard=local_aspect_guard if local_enabled else None,
+                    weighted_legacy_calls=weighted_calls,local_texture_splits=local_splits,local_only_splits=local_only,
+                    direction_guard_fallbacks=guard_fallbacks,local_gate_queries=local_gate_queries,
+                    local_gate_invalid=local_gate_invalid,local_gate_blocked_roots=local_gate_blocked_roots,
+                    local_cpu_faces=local_cpu_faces,local_gate_seconds=local_gate_seconds,
+                    display_pyramid_builds=display_cache.builds if display_cache else 0,
+                    cuda_local_refinement=cuda_local_refinement,cuda_local_statistics=cuda_local_stats if cuda_local_refinement else None,
                     initializer_sources=implementation,texture_query='sum pyramid with lazy row-prefix integrals; exact level-zero boundary clipping and bounded quadrature fallback',
                     zero_sample_faces=len(tri)-sampled_faces,maximum_samples_on_one_face=max_points,
                     sampled_faces=sampled_faces,retained_surface_area_world_units_squared=surface_area-skipped_surface_area,
