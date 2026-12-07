@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools>=75,<81", "wheel>=0.45,<1"]
+requires = ["setuptools>=77.0.3,<81", "wheel>=0.45,<1"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mesh2gaussian"
+name = "texmesh2gs"
 version = "1.0.0"
 description = "Training-free textured-mesh to 3D Gaussian initialization with CPU and CUDA backends"
 readme = "README.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "bpy==5.2.2",
@@ -19,6 +21,7 @@ dependencies = [
 test = ["pytest>=8.3,<10", "plyfile>=1.1,<2"]
 
 [project.scripts]
+texmesh2gs = "mesh2gaussian.cli:main"
 mesh2gaussian = "mesh2gaussian.cli:main"
 
 [tool.setuptools]

@@ -16,4 +16,4 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libgl1 libxi6 libxrender1 libxkbcommon0
       - run: python -m pip install ".[test]" -c requirements-tested.txt
       - run: python -m pytest -q
-      - run: python -m pip wheel --no-deps . -w /tmp/mesh2gaussian-wheel
+      - run: python -m pip wheel --no-deps . -w /tmp/texmesh2gs-wheel

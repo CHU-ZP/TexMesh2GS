@@ -1,4 +1,8 @@
-# Mesh2Gaussian v1 algorithm
+# TexMesh2GS v1 algorithm
+
+TexMesh2GS fits one Gaussian to each region after subdividing the input triangles. It uses each region's covariance to measure how far the region extends along its two main directions.
+
+Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian/tree/45f867e020de892fc563c42e9169b231bfd43154) and [Mesh2Splat](https://github.com/electronicarts/mesh2splat/tree/4f9e4bf9b47bbdf9aadd93c7d0f374de9f8ef5f0).
 
 Let $L_s$ be the diagonal length of the scene's world-space bounding box and $L_m$ the diagonal length of the bounding box of a single mesh object, including its material groups. The mixed reference squared scale is $D^2=L_s L_m$, corresponding to normalization parameter $\alpha=0.5$.
 
@@ -33,6 +37,8 @@ Each final region produces one Gaussian. Its position is the world-space centroi
 ```text
 sigma_i = 0.65 * sqrt(12) * sqrt(lambda_i).
 ```
+
+The factor 0.65 comes from the raster-space scale in [Mesh2Splat](https://github.com/electronicarts/mesh2splat/blob/4f9e4bf9b47bbdf9aadd93c7d0f374de9f8ef5f0/README.md#method), which sets the Gaussian standard deviation to about 0.65 times the width of a pixel. For a square of width $h$, the covariance eigenvalues are both $h^2/12$, so the formula gives a standard deviation of $0.65h$ along each axis. TexMesh2GS applies the same multiplier to the measured covariance of each region.
 
 The normal scale is $10^{-7}$ times the smaller tangent scale. If the minor tangent scale is below $10^{-6}$ world units or $10^{-4}$ times the major scale, the normal scale is set to 2% of the minor scale. The fixed opacity is 0.99. Mean linear RGB is converted to sRGB, then encoded into the SH0 DC coefficients.
 

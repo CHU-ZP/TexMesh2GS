@@ -1,28 +1,22 @@
-# Mesh2Gaussian
+# TexMesh2GS
 
-Training-free conversion of textured Blender meshes into 3D Gaussians. Mesh2Gaussian adaptively subdivides triangles using geometry and texture statistics, with CPU and CUDA support.
+TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It subdivides triangles using geometry and texture statistics.
 
-## Installation
+Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2Splat](https://github.com/electronicarts/mesh2splat).
 
-Requires Linux, Python 3.13 and a C++17 compiler. CUDA acceleration requires an NVIDIA GPU and `nvcc`.
+## Quick start
+
+Requires Linux, Python 3.13, and a C++17 compiler. CUDA requires an NVIDIA GPU and `nvcc`.
 
 ```bash
 python -m pip install .
+texmesh2gs scene.blend --output-dir output --device auto
 ```
 
-## Usage
+Use a UV-mapped mesh with image textures or constant base colors. The command writes `model.ply` and records which source triangle each Gaussian came from.
 
-```bash
-mesh2gaussian scene.blend --output-dir output --device auto
-```
+See the [algorithm](docs/algorithm.md) and [benchmarks](docs/benchmarks.md).
 
-Choose `auto`, `cpu` or `cuda`. The input scene must contain UV-mapped meshes with supported image textures or constant base colors. The output includes `model.ply` and Gaussian-to-mesh correspondence metadata.
+## License
 
-To try a generated example:
-
-```bash
-python examples/make_demo.py demo.blend
-mesh2gaussian demo.blend --output-dir demo_output
-```
-
-See [algorithm](docs/algorithm.md) and [benchmarks](docs/benchmarks.md) for details.
+TexMesh2GS is licensed under [GPL-3.0-only](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES) for the Reference LAPACK license.

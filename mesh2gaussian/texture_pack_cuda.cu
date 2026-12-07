@@ -48,8 +48,8 @@ __global__ void frames_kernel(const double* tri,int n,Frame* frames,int* status)
  f.alt[0]=twice/fmax(sqrt(q[1]),1e-300);f.alt[1]=twice/fmax(sqrt(q[2]),1e-300);f.alt[2]=twice/fmax(sqrt(q[0]),1e-300);
  frames[i]=f;status[i]=0;
 }
-// Symmetric positive-semidefinite 2x2 eigensystem. Same scaled 2x2
-// arithmetic and sign ordering as the reference LAPACK path.
+// Symmetric positive-semidefinite 2x2 eigensystem adapted from LAPACK DLAEV2.
+// See THIRD_PARTY_NOTICES for the LAPACK copyright and license.
 __device__ bool eig2(double a,double b,double d,double& minor,double& major,double& x,double& y){
  if(!isfinite(a)||!isfinite(b)||!isfinite(d))return false;
  if(b==0.){
