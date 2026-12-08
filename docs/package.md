@@ -12,13 +12,13 @@ TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. 
 Requires Linux, Python 3.13 and a C++17 compiler. CUDA geometry acceleration requires an NVIDIA GPU and CUDA Toolkit with `nvcc`.
 
 ```bash
-pip install texmesh2gs
+pip install mesh2gs
 ```
 
 For CUDA-accelerated PBR relighting, install CUDA-enabled PyTorch using the optional dependency:
 
 ```bash
-pip install "texmesh2gs[pbr-cuda]"
+pip install "mesh2gs[pbr-cuda]"
 ```
 
 ## Usage

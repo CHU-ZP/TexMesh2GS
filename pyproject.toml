@@ -3,8 +3,8 @@ requires = ["setuptools>=77.0.3,<81", "wheel>=0.45,<1"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "texmesh2gs"
-version = "1.4.0"
+name = "mesh2gs"
+version = "1.4.1"
 description = "Training-free textured-mesh to 3D Gaussian conversion with PBR-to-SH relighting"
 readme = "docs/package.md"
 license = "GPL-3.0-only"
