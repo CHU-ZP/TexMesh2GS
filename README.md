@@ -33,9 +33,11 @@ Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2
 Requires Linux, Python 3.13 and a C++17 compiler. CUDA acceleration additionally requires an NVIDIA GPU and CUDA Toolkit with `nvcc`.
 
 ```bash
-python -m pip install .
+python -m pip install mesh2gs
 texmesh2gs scene.blend --output-dir output --detail 1 --device auto
 ```
+
+Install from [PyPI](https://pypi.org/project/mesh2gs/) or use `python -m pip install .` from a source checkout. For CUDA-accelerated PBR relighting, install `mesh2gs[pbr-cuda]`.
 
 Use `--device cpu` or `--device cuda` to select a backend. Both use the same algorithm.
 
