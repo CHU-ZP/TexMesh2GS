@@ -6,26 +6,21 @@ Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2
 
 ## Rendering comparison
 
-Each animation plays the Mesh camera path, wipes to the Gaussian rendering at the same view, and follows the path back before repeating.
+Mesh → Gaussian → Mesh, with matched camera views throughout.
 
-<table>
-  <tr>
-    <th>Ship</th>
-    <th>Tree</th>
-  </tr>
-  <tr>
-    <td><img src="assets/demos/ship.gif" width="420" alt="Ship: Mesh and Gaussian comparison"></td>
-    <td><img src="assets/demos/tree.gif" width="420" alt="Tree: Mesh and Gaussian comparison"></td>
-  </tr>
-  <tr>
-    <th>Indoor scene H2</th>
-    <th>Indoor scene H3</th>
-  </tr>
-  <tr>
-    <td><img src="assets/demos/h2.gif" width="420" alt="H2: Mesh and Gaussian comparison"></td>
-    <td><img src="assets/demos/h3.gif" width="420" alt="H3: Mesh and Gaussian comparison"></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="assets/demos/ship.gif" width="48%" alt="Ship: Mesh and Gaussian comparison">
+  <img src="assets/demos/tree.gif" width="48%" alt="Tree: Mesh and Gaussian comparison">
+  <br>
+  <sub><b>Ship (left) · Tree (right)</b></sub>
+</p>
+
+<p align="center">
+  <img src="assets/demos/h2.gif" width="48%" alt="H2: Mesh and Gaussian comparison">
+  <img src="assets/demos/h3.gif" width="48%" alt="H3: Mesh and Gaussian comparison">
+  <br>
+  <sub><b>Indoor scene H2 (left) · H3 (right)</b></sub>
+</p>
 
 ## Quick start
 
