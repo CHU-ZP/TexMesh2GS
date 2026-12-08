@@ -89,6 +89,19 @@ Coefficients represent scene-linear radiance. Composite the splats in linear RGB
 
 The implementation supports SH degrees 0–3 for both incident and outgoing light. The low-order projection limits very sharp environment highlights. The default global incident environment is shared by all points, so position-dependent shadowing and interreflection are not generated. A local incident SH array can supply these effects from another light transport computation. Linked metallic/roughness/normal textures are rejected by the scalar extractor. Emission, transmission and additional material layers are outside this profile.
 
+## Local ceiling lights
+
+The [ceiling-light example](../examples/ceiling_relighting) computes a spatially varying incident SH3 field directly from the source Mesh and an array of downward rectangular area lights. Each emitter is divided into a 4 × 4 grid. Each subrectangle contributes its solid angle multiplied by radiance and a visibility test against the Mesh. A constant RGB environment supplies ambient illumination.
+
+The same transfer matrices convert this incident field to the outgoing SH3 coefficients. The H2 and H3 indoor examples use 55 and 67 lights, respectively, with emitter radiance 3.0. H2 uses the front-weighted transfer table, and H3 uses the two-sided table. The base color, metalness, roughness and shading normal are stored independently of lighting.
+
+| Scene | Gaussians | Lights | Mean SH0 PSNR | Mean SH3 PSNR |
+|---|---:|---:|---:|---:|
+| H2 | 2,274,528 | 55 | 20.57 | 21.79 |
+| H3 | 36,652,284 | 67 | 17.86 | 21.01 |
+
+The reference evaluates the same shadowed area-light quadrature and the glTF GGX BRDF on the Mesh with two-sided normals and 2 × 2 pixel supersampling. The metrics cover four views of H2 and five views of H3 at 640 × 360. Both Gaussian models preserve the original non-appearance fields and material and transfer payload hashes.
+
 ## Validation
 
 The A800 experiment uses nine spheres with metalness 0, 0.5, 1 and roughness 0.1, 0.35, 0.75, together with a SAGE indoor asset (D, 83 restored object materials) and a HyperScene indoor asset (H2). Two different smooth SH environment lights and two camera views are rendered for each asset. The Mesh reference evaluates the same glTF BRDF by direct directional integration. It uses opaque first-hit geometry without scene shadows or indirect light.

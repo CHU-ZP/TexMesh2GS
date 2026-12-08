@@ -6,20 +6,26 @@ Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2
 
 ## Rendering comparison
 
-Mesh → Gaussian → Mesh.
+### Individual objects
 
 <p align="center">
-  <img src="assets/demos/ship.gif" width="48%" alt="Ship: Mesh and Gaussian comparison">
-  <img src="assets/demos/tree.gif" width="48%" alt="Tree: Mesh and Gaussian comparison">
-  <br>
-  <sub><b>Individual objects</b></sub>
+  <img src="assets/demos/ship.gif" width="100%" alt="Ship, Mesh on the left and Gaussian on the right">
 </p>
 
 <p align="center">
-  <img src="assets/demos/h2.gif" width="48%" alt="H2: Mesh and Gaussian comparison">
-  <img src="assets/demos/h3.gif" width="48%" alt="H3: Mesh and Gaussian comparison">
-  <br>
-  <sub><b>Indoor scenes</b></sub>
+  <img src="assets/demos/tree.gif" width="100%" alt="Tree, Mesh on the left and Gaussian on the right">
+</p>
+
+### Indoor scenes
+
+The indoor scenes use [PBR-to-SH relighting](docs/pbr-sh-transfer.md#local-ceiling-lights) with ceiling area lights.
+
+<p align="center">
+  <img src="assets/demos/h2.gif" width="100%" alt="H2, Mesh on the left and relit Gaussian on the right">
+</p>
+
+<p align="center">
+  <img src="assets/demos/h3.gif" width="100%" alt="H3, Mesh on the left and relit Gaussian on the right">
 </p>
 
 ## Quick start
