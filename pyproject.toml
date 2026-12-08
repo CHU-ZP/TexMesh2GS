@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "texmesh2gs"
-version = "1.1.0"
+version = "1.2.0"
 description = "Training-free textured-mesh to 3D Gaussian initialization with CPU and CUDA backends"
 readme = "README.md"
 license = "GPL-3.0-only"
@@ -19,9 +19,11 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8.3,<10", "plyfile>=1.1,<2"]
+cuda = ["warp-lang==1.18.0"]
 
 [project.scripts]
 texmesh2gs = "mesh2gaussian.cli:main"
+texmesh2gs-local = "mesh2gaussian.cli:local_main"
 mesh2gaussian = "mesh2gaussian.cli:main"
 
 [tool.setuptools]

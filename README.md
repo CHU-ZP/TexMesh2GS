@@ -1,22 +1,29 @@
 # TexMesh2GS
 
-TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It subdivides triangles using geometry, local texture variation, and covariance-weighted cut directions. CPU and CUDA backends use the same fixed parameters.
+TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. Version 1.2 estimates local observation distances from mesh geometry and free space, then adaptively subdivides triangles using projected pixel size and covariance-weighted texture variation. No camera poses or global point budget are required.
 
 Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2Splat](https://github.com/electronicarts/mesh2splat).
 
 ## Quick start
 
-Requires Linux, Python 3.13, and a C++17 compiler. CUDA requires an NVIDIA GPU and `nvcc`.
+Requires Linux, Python 3.13 and a C++17 compiler. The local-observation method requires an NVIDIA GPU and CUDA Toolkit with `nvcc`.
+
+```bash
+python -m pip install '.[cuda]'
+texmesh2gs-local scene.blend --output-dir output --detail 1
+```
+
+Use `--detail 0.5` for twice the estimated observation distance or `--detail 2` for half the distance. Larger values preserve finer detail. The equivalent option is `--distance-scale`.
+
+The original v1.1 Exact method remains available on CPU and CUDA:
 
 ```bash
 python -m pip install .
 texmesh2gs scene.blend --output-dir output --device auto
 ```
 
-Use a UV-mapped mesh with image textures or constant base colors. The command writes `model.ply` and records which source triangle each Gaussian came from.
-
-See the [algorithm](docs/algorithm.md) and [benchmarks](docs/benchmarks.md).
+Both methods write `model.ply` and source-triangle correspondence data. See the [algorithm](docs/algorithm.md) and [benchmarks](docs/benchmarks.md).
 
 ## License
 
-TexMesh2GS is licensed under [GPL-3.0-only](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES) for the Reference LAPACK license.
+[GPL-3.0-only](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES).
