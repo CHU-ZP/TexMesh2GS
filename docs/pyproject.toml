@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=77.0.3,<81", "wheel>=0.45,<1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mesh2gs"
+version = "1.4.2"
+description = "Training-free textured-mesh to 3D Gaussian conversion with PBR-to-SH relighting"
+readme = "docs/package.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "bpy==5.2.2",
+    "numpy==2.5.4",
+    "scipy==1.18.1",
+    "pillow==12.3.0",
+    "warp-lang==1.18.0",
+]
+
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Multimedia :: Graphics :: 3D Rendering",
+]
+
+[project.urls]
+Homepage = "https://github.com/CHU-ZP/TexMesh2GS"
+Documentation = "https://github.com/CHU-ZP/TexMesh2GS/blob/main/docs/algorithm.md"
+Issues = "https://github.com/CHU-ZP/TexMesh2GS/issues"
+
+[project.optional-dependencies]
+test = ["pytest>=8.3,<10", "plyfile>=1.1,<2"]
+cuda = ["warp-lang==1.18.0"]
+pbr-cuda = ["torch>=2.7,<3"]
+
+[project.scripts]
+texmesh2gs = "mesh2gaussian.cli:main"
+texmesh2gs-local = "mesh2gaussian.cli:local_main"
+mesh2gaussian = "mesh2gaussian.cli:main"
+texmesh2gs-pbr = "mesh2gaussian.pbr_cli:main"
+
+[tool.setuptools]
+packages = ["mesh2gaussian"]
+
+[tool.setuptools.package-data]
+mesh2gaussian = ["*.cpp", "*.cu", "*.h"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
