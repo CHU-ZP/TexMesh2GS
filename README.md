@@ -41,7 +41,7 @@ Use `--device cpu` or `--device cuda` to select a backend. Both use the same alg
 
 Use `--detail 0.5` for twice the estimated observation distance or `--detail 2` for half the distance. Larger values preserve finer detail. The equivalent option is `--distance-scale`.
 
-The command writes `model.ply` and source-triangle correspondence data. See the [algorithm](docs/algorithm.md) and [benchmarks](docs/benchmarks.md).
+The command writes `model.ply` and source-triangle correspondence data. See the [algorithm](docs/algorithm.md).
 
 ## License
 

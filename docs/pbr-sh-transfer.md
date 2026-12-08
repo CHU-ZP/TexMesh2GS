@@ -1,6 +1,6 @@
 # PBR-to-SH transfer
 
-This research branch extends the existing local-observation initializer with a portable, illumination-independent material bundle. Geometry and partitioning are unchanged. The new commands recover the source material and shading normal for each initialized Gaussian, store the material transport in a compact factored form, and generate standard 3DGS SH PLY files for new illumination without reopening Blender.
+TexMesh2GS stores illumination-independent materials and shading normals for each Gaussian. A reusable, factored spherical harmonic transfer table converts incident illumination into standard 3DGS SH coefficients.
 
 ## Model
 
@@ -35,7 +35,7 @@ References: [glTF 2.0 BRDF implementation](https://registry.khronos.org/glTF/spe
 
 ## Usage
 
-Install the research branch normally. CPU relighting uses NumPy. CUDA relighting additionally uses CUDA-enabled PyTorch (tested with 2.11.0+cu128); the ordinary geometry initializer keeps its existing dependencies.
+Install TexMesh2GS normally. CPU relighting uses NumPy. CUDA relighting uses CUDA-enabled PyTorch (tested with 2.11.0+cu128), also available through the `pbr-cuda` installation extra.
 
 ```bash
 pip install -e .
