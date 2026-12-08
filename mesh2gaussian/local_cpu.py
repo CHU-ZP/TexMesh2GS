@@ -46,7 +46,7 @@ def _library(kind):
     cache = Path(os.environ.get("MESH2GS_NATIVE_CACHE_DIR",
                  Path(os.environ.get("RUNTIME", Path.home()/".cache/mesh2gaussian"))/"native"))
     cache.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256(source.read_bytes()+header.read_bytes()+
+    key = hashlib.sha256(source.read_bytes()+header.read_bytes()+b"".join(source.with_name(h).read_bytes() for h in ("partition_geometry.h","partition_cut.h"))+
                          repr((compiler, flags, platform.machine())).encode()).hexdigest()[:24]
     binary = cache/f"local-observation-cpu-{kind}-{key}.so"
     with (cache/f"{key}.lock").open("a") as lock:
@@ -73,6 +73,8 @@ def geometry_library():
     lib.m2g_cuda_error.restype = ct.c_char_p
     lib.m2g_cuda_local_split.argtypes = [V,V,V,V,I,D,D,V,V,V,V]
     lib.m2g_cuda_local_split.restype = I
+    lib.m2g_reference_cut_batch.argtypes = [V,V,V,I,V,V]
+    lib.m2g_reference_cut_batch.restype = I
     lib.m2g_cuda_direct_colors.argtypes = [V,I,V,I,I,V,V]
     lib.m2g_cuda_direct_colors.restype = I
     lib.m2g_cuda_colors.argtypes = [V,V,I,V,I,I,V,V]

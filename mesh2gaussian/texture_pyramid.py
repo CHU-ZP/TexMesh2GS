@@ -105,6 +105,19 @@ class TexturePyramid:
             pad=np.pad(stats,((0,h%2),(0,w%2),(0,0)))
             stats=pad.reshape((h+1)//2,2,(w+1)//2,2,7).sum((1,3),dtype=np.float32)
             self.levels.append(stats)
+        self._prepare_queries(native)
+
+    @classmethod
+    def from_levels(cls,levels,boundary_level=3,native=False):
+        """Adopt already computed float32 sum-pyramid levels."""
+        self=cls.__new__(cls)
+        self.levels=levels
+        self.height,self.width=levels[0].shape[:2]
+        self.boundary_level=max(0,int(boundary_level))
+        self._prepare_queries(native)
+        return self
+
+    def _prepare_queries(self,native):
         self.row_prefix={}
         self._lock=Lock()
         self.native=bool(native)

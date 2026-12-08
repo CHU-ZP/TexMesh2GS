@@ -17,7 +17,7 @@ def library():
     flags=('-std=c++17','-O3','--fmad=false','-arch='+arch,'-Xcompiler=-fPIC','-shared')
     cache=Path(os.environ.get('RUNTIME',Path.home()/'.cache/mesh2gaussian'))/'native_cuda'
     cache.mkdir(parents=True,exist_ok=True)
-    key=hashlib.sha256(_SOURCE.read_bytes()+_SOURCE.with_name("kernel_execution.h").read_bytes()+repr((nvcc,flags)).encode()).hexdigest()[:24]
+    key=hashlib.sha256(_SOURCE.read_bytes()+b"".join(_SOURCE.with_name(h).read_bytes() for h in ("kernel_execution.h", "partition_geometry.h", "partition_cut.h", "resident_refine.h"))+repr((nvcc,flags)).encode()).hexdigest()[:24]
     so=cache/f'texture_query_cuda-{key}.so'
     with (cache/f'{key}.lock').open('a') as f:
         fcntl.flock(f,fcntl.LOCK_EX)
@@ -33,6 +33,11 @@ def library():
     l.m2g_query_destroy.argtypes=[V];l.m2g_query_destroy.restype=None
     l.m2g_query_batch.argtypes=[V,V,V,I,V,V];l.m2g_query_batch.restype=I
     l.m2g_query_colors.argtypes=[V,V,V,I,V];l.m2g_query_colors.restype=I
+    l.m2g_query_create_color_rgb.argtypes=[V,I,I,V];l.m2g_query_create_color_rgb.restype=V
+    l.m2g_query_direct_colors.argtypes=[V,V,I,V];l.m2g_query_direct_colors.restype=I
+    l.m2g_resident_refine.argtypes=[V,V,V,I,V,V,I,V,V,V,I,ct.POINTER(V),ct.POINTER(ct.c_int64),ct.POINTER(V),ct.POINTER(ct.c_int64),V,ct.POINTER(ct.c_double)]
+    l.m2g_resident_refine.restype=I
+    l.m2g_resident_free.argtypes=[V];l.m2g_resident_free.restype=None
     return l
 
 class CudaPyramid:

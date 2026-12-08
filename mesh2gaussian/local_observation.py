@@ -1,6 +1,7 @@
 """Camera-free local-observation Mesh2Gaussian; CPU and CUDA implementation."""
 from pathlib import Path
 from contextlib import ExitStack
+from collections import OrderedDict
 from types import SimpleNamespace
 import math,json,time,tempfile
 import numpy as np
@@ -48,24 +49,46 @@ def cpu_cut(p,jm,st,is_texture):
 from .observation_field import ObservationField,estimate
 
 class MipCache:
- def __init__(self,device="cuda"):self.key=None;self.rgb=[];self.pairs={};self.device=device
+ def __init__(self,device="cuda",max_bytes=512*1024**2):
+  self.key=None;self.rgb=[];self.pairs={};self.linear={};self.device=device
+  self.items=OrderedDict();self.max_bytes=max_bytes
  def reset(self,image,rgb):
   k=image.as_pointer()
   if self.key==k:return
-  self.key=k;self.rgb=[rgb];self.pairs={}
+  self.key=k
+  if self.device=="cuda" and k in self.items:
+   self.rgb,self.pairs,self.linear=self.items.pop(k)
+  else:self.rgb=[rgb];self.pairs={};self.linear={}
+  if self.device=="cuda":
+   self.items[k]=(self.rgb,self.pairs,self.linear)
+   self.trim()
+ def trim(self):
+  if self.device!="cuda":return
+  def size(entry):
+   rgb,pairs,linear=entry
+   return sum(a.nbytes for a in rgb)+sum(p.nbytes+p.rgb.nbytes for _,p in pairs.values())+sum(p.nbytes for p in linear.values())
+  while len(self.items)>1 and sum(size(e) for e in self.items.values())>self.max_bytes:
+   self.items.popitem(last=False)
  def level(self,l):
   while len(self.rgb)<=l:
    q=self.rgb[-1];h,w=q.shape[:2]
    if h==w==1:self.rgb.append(q);continue
    x=np.pad(q,((0,h%2),(0,w%2),(0,0)),mode='wrap');self.rgb.append((x[0::2,0::2]+x[1::2,0::2]+x[0::2,1::2]+x[1::2,1::2])*.25)
   return self.rgb[l]
+ def color(self,l):
+  if l not in self.linear:
+   from .resident_cuda import LazyColorPyramid
+   self.linear[l]=LazyColorPyramid(self.level(l),0,True)
+  return self.linear[l]
  def pair(self,l):
   if l not in self.pairs:
    rgb=self.level(l)
    if self.device=='cpu':
     from .local_cpu import LazyCpuPyramid,LazyCpuDisplayPyramid
     self.pairs[l]=(LazyCpuPyramid(rgb,3,True),LazyCpuDisplayPyramid(linear_to_srgb(rgb).astype(np.float32),3,True))
-   else:self.pairs[l]=(LazyCudaPyramid(rgb,3,True),LazyDisplayPyramid(linear_to_srgb(rgb).astype(np.float32),3,True))
+   else:
+    from .resident_cuda import ResidentDisplayPyramid
+    self.pairs[l]=(self.color(l),ResidentDisplayPyramid(linear_to_srgb(rgb).astype(np.float32),3,True))
   return self.level(l),*self.pairs[l]
 
 def mip_levels(loc,uv,rho,texture):
@@ -78,12 +101,12 @@ def uv_span(p,maps,sz):
 
 def radius(cov,rho):return (3*SIGMA/np.sqrt(12.))*np.sqrt(np.maximum(0,extent_area(cov)))*rho
 
-def refine(loc,uv,a,mean,cov,base,basis,rho0,vm,projection,display,pyramid,rgb,const,stats,device='cuda'):
+def _refine_host(initial,maps,base,basis,rho0,vm,projection,display,pyramid,rgb,const,stats,device):
  if device=='cpu':
   from .local_cpu import cpu_cut_batch
   split_fn=cpu_cut_batch
  else:split_fn=cuda_cut
- initial=root_leaves(loc,a,mean,cov);maps=mapping(loc,uv);frontier=[initial];leaves=[];count=0;tex=display is not None;sz=np.array(rgb.shape[:2][::-1]) if tex else None
+ frontier=[initial];leaves=[];count=0;tex=display is not None;sz=np.array(rgb.shape[:2][::-1]) if tex else None
  while frontier:
   p=frontier.pop()
   if len(p)>MAX_WAVE:frontier.append(p[MAX_WAVE:]);p=p[:MAX_WAVE]
@@ -102,15 +125,43 @@ def refine(loc,uv,a,mean,cov,base,basis,rho0,vm,projection,display,pyramid,rgb,c
   if done.any():leaves.append(p[done]);count+=int(done.sum());stats['max_leaf_radius_pixels']=max(stats['max_leaf_radius_pixels'],float(rr[done].max()))
   if not split.any():continue
   ix=np.flatnonzero(split);is_tex=texture_ex[ix]&~geometry_ex[ix];children,code,guard,dirs=split_fn(p[ix],maps[root[ix]],st[ix],is_tex,CUT);ok=code==0
-  for j in np.flatnonzero(~ok):
-   q=cpu_cut(p[ix[j]],maps[root[ix[j]]],st[ix[j]],is_tex[j]);stats['cpu_cut_fallbacks']+=1
+  failed=np.flatnonzero(~ok)
+  stats['cpu_cut_fallbacks']+=len(failed)
+  if device=='cuda' and len(failed)>=8:
+   from .resident_cuda import exact_cut_batch
+   q,valid=exact_cut_batch(p[ix[failed]],maps[root[ix[failed]]],st[ix[failed]],is_tex[failed])
+   children[failed[valid]]=q[valid];ok[failed[valid]]=True
+   failed=failed[~valid]
+  for j in failed:
+   q=cpu_cut(p[ix[j]],maps[root[ix[j]]],st[ix[j]],is_tex[j])
    if q is not None:children[j]=q;ok[j]=True
   if not ok.all():leaves.append(p[ix[~ok]]);count+=int((~ok).sum());stats['numerical_stops']+=int((~ok).sum());stats['max_leaf_radius_pixels']=max(stats['max_leaf_radius_pixels'],float(rr[ix[~ok]].max()))
   stats['texture_splits']+=int((ok&is_tex).sum());stats['geometry_splits']+=int((ok&~is_tex).sum());nxt=children[ok].reshape(-1)
   if len(nxt):frontier.append(nxt)
- p=np.concatenate(leaves);p=p[np.lexsort((p['key'],p['root']))];root=p['root'];m=p['moment'];area=np.bincount(root,weights=m[:,0],minlength=len(a));assert np.allclose(area,a,rtol=1e-7,atol=0)
+ p=np.concatenate(leaves);p=p[np.lexsort((p['key'],p['root']))];root=p['root']
  if tex:color=np.concatenate([cached_pyramid(pyramid).colors(p[i:i+MAX_WAVE],maps[root[i:i+MAX_WAVE]]) for i in range(0,len(p),MAX_WAVE)])
  else:color=np.broadcast_to(const,(len(p),3)).copy()
+ return p,color
+
+def refine(loc,uv,a,mean,cov,base,basis,rho0,vm,projection,display,pyramid,rgb,const,stats,device='cuda'):
+ initial=root_leaves(loc,a,mean,cov);maps=mapping(loc,uv)
+ if device=='cuda':
+  from .resident_cuda import resident_refine,COMPACT_DTYPE
+  settings=SimpleNamespace(rmax=RMAX,rmin=RMIN,min_area=MIN_PIXEL_AREA,min_uv=UV_MIN_PIXELS,
+      rms2=RMS**2,radius_factor=3*SIGMA/np.sqrt(12.),min_child=CUT.min_child_fraction,aspect=CUT.aspect_guard,
+      max_depth=MAX_DEPTH,max_wave=MAX_WAVE)
+  out,pending=resident_refine(initial,maps,base,basis,rho0,vm,projection,display,pyramid,const,settings,stats)
+  if len(pending):
+   p,color=_refine_host(pending,maps,base,basis,rho0,vm,projection,display,pyramid,rgb,const,stats,device)
+   extra=np.empty(len(p),COMPACT_DTYPE)
+   for k in ('root','key','moment'):extra[k]=p[k]
+   extra['rgb']=color
+   out=np.concatenate((out,extra))
+  out=out[np.lexsort((out['key'],out['root']))];root=out['root'];m=out['moment'];color=out['rgb']
+ else:
+  p,color=_refine_host(initial,maps,base,basis,rho0,vm,projection,display,pyramid,rgb,const,stats,device)
+  root=p['root'];m=p['moment']
+ area=np.bincount(root,weights=m[:,0],minlength=len(a));assert np.allclose(area,a,rtol=1e-7,atol=0)
  return root,m[:,1:3],CudaGeometry._cov(m),color,m[:,0]
 
 def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None,device='cuda'):
@@ -153,14 +204,16 @@ def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None,device='c
      src=[];mp=[];cp=[];colp=[];ap=[]
      for l in np.unique(lev):
       sub=np.flatnonzero(lev==l);rgb=pyr=display=None
-      if im is not None:rgb,pyr,display=mc.pair(int(l))
+      if im is not None:rgb=mc.level(int(l))
       forced=rr[sub]>RMAX;texture_possible=(rr[sub]>RMIN)&(a[sub]*rho[sub]**2>MIN_PIXEL_AREA)&(np.max(np.ptp(u[sub],axis=1)*np.array(rgb.shape[:2][::-1]),axis=1)>UV_MIN_PIXELS) if im is not None else np.zeros(len(sub),bool)
       split=forced|texture_possible
       if split.any():
+       if im is not None:rgb,pyr,display=mc.pair(int(l))
        k=sub[split];root,m,C,col,A=refine(loc[k],u[k],a[k],mean[k],cov[k],base[k],basis[k],rho[k],mask[k],projection,display,pyr,rgb,const,stats,device=device);src.append(k[root]);mp.append(m);cp.append(C);colp.append(col);ap.append(A)
       if (~split).any():
-       k=sub[~split];col0=(direct_colors(u[k],rgb) if rgb is not None and len(k)>=2048 else _direct_colors(rgb,u[k],const));src.append(k);mp.append(mean[k]);cp.append(cov[k]);colp.append(col0);ap.append(a[k]);stats['max_leaf_radius_pixels']=max(stats['max_leaf_radius_pixels'],float(rr[k].max()))
+       k=sub[~split];col0=((mc.color(int(l)).device().direct(u[k]) if device=='cuda' else direct_colors(u[k],rgb)) if rgb is not None and len(k)>=2048 else _direct_colors(rgb,u[k],const));src.append(k);mp.append(mean[k]);cp.append(cov[k]);colp.append(col0);ap.append(a[k]);stats['max_leaf_radius_pixels']=max(stats['max_leaf_radius_pixels'],float(rr[k].max()))
      src=np.concatenate(src);mp,cp,colp,ap=map(np.concatenate,(mp,cp,colp,ap));order=np.argsort(src,kind='stable');pack.append((lo+ids0[src[order]]).astype(np.int32),mp[order],cp[order],colp[order],ap[order]);count+=len(src)
+    mc.trim()
     if gi%100==0 or gi+1==len(groups):print(mode,f'{last:,}/{len(tri):,} faces; {count:,} points; {stats["geometry_splits"]:,} geometry; {stats["texture_splits"]:,} texture',flush=True)
    pack.flush();assert pack.total==count
   partition_seconds=time.perf_counter()-t0;assert count==kept+stats['geometry_splits']+stats['texture_splits'];t0=time.perf_counter();md=stage/'surface_metadata';ply=_write_ply_header(stage/'model.ply',count);face=open_memmap(md/'face.npy',mode='w+',dtype=np.int32,shape=(count,));bary=open_memmap(md/'barycentric.npy',mode='w+',dtype=np.float64,shape=(count,2));boundary=open_memmap(md/'boundary.npy',mode='w+',dtype=np.bool_,shape=(count,))

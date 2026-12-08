@@ -80,6 +80,11 @@ M2G_KERNEL void prefix_kernel(M2G_INDEX_ARG(j) const float* v,int h,int w,double
 M2G_DEVICE inline P sub(P a,P b){return {a.x-b.x,a.y-b.y};}
 M2G_DEVICE inline double cross(P a,P b){return a.x*b.y-a.y*b.x;}
 M2G_DEVICE inline double dot(P a,P b){return a.x*b.x+a.y*b.y;}
+#ifndef M2G_CPU
+constexpr int V=NV;
+#include "partition_geometry.h"
+#include "partition_cut.h"
+#endif
 M2G_DEVICE inline double clamp(double x,double lo,double hi){return fmin(fmax(x,lo),hi);}
 M2G_DEVICE double area(const Poly& p){
  if(p.n<3)return 0.;double s=0.;
@@ -234,21 +239,19 @@ M2G_DEVICE bool scanline(const Poly& uv,const Level* levels,int n,int w,int h,in
  for(int k=0;k<NC;++k)sums[k]+=accum[k]*.25;
  mass+=mm*.25;return true;
 }
-M2G_KERNEL void query_kernel(M2G_INDEX_ARG(i) const Leaf* leaves,const double* maps,int count,const Level* levels,int n,int w,int h,int boundary,
-                             const double* weights,double* out,int* modes){
- M2G_INDEX(i,count);
- const Node& node=leaves[i].node;const double* J=maps+i*6;double* result=out+size_t(i)*NC;
- modes[i]=-1;
+M2G_DEVICE void query_one(const Node& node,const double* J,const Level* levels,int n,int w,int h,int boundary,
+                             const double* weights,double* result,int& mode){
+ mode=-1;
  if(node.n<3||node.n>NV)return;
  Poly p,surface;p.n=surface.n=node.n;
  for(int j=0;j<p.n;++j){surface.p[j]=node.p[j];p.p[j]=map_uv(node.p[j],J);if(!isfinite(p.p[j].x)||!isfinite(p.p[j].y))return;}
  double pa=area(p);
- if(pa<=1e-18){if(quad(surface,levels[0],weights,J,result))modes[i]=2;return;}
+ if(pa<=1e-18){if(quad(surface,levels[0],weights,J,result))mode=2;return;}
  double lx,ly,hx,hy;bounds(p,lx,ly,hx,hy);
  double lo_x=floor(lx),lo_y=floor(ly),hi_x=ceil(hx),hi_y=ceil(hy);
  if((boundary>0&&fmax((hx-lx)*w,(hy-ly)*h)<=4.)||
     (hi_x-lo_x)*(hi_y-lo_y)>256.||fmax(fmax(fabs(lo_x),fabs(lo_y)),fmax(fabs(hi_x),fabs(hi_y)))>4503599627370496.){
-  if(quad(p,levels[0],weights,nullptr,result))modes[i]=1;return;
+  if(quad(p,levels[0],weights,nullptr,result))mode=1;return;
  }
  double sums[NC]={0.,0.,0.,0.,0.,0.,0.},mass=0.;
  for(int64_t y=(int64_t)lo_y;y<(int64_t)hi_y;++y)for(int64_t x=(int64_t)lo_x;x<(int64_t)hi_x;++x){
@@ -257,9 +260,14 @@ M2G_KERNEL void query_kernel(M2G_INDEX_ARG(i) const Leaf* leaves,const double* m
   if(area(q)<=1e-18)continue;
   if(!scanline(q,levels,n,w,h,boundary,sums,mass))return;
  }
- if(!(mass>0.)){if(quad(p,levels[0],weights,nullptr,result))modes[i]=1;return;}
+ if(!(mass>0.)){if(quad(p,levels[0],weights,nullptr,result))mode=1;return;}
  for(int k=0;k<NC;++k){result[k]=sums[k]/mass;if(!isfinite(result[k]))return;}
- modes[i]=0;
+ mode=0;
+}
+M2G_KERNEL void query_kernel(M2G_INDEX_ARG(i) const Leaf* leaves,const double* maps,int count,const Level* levels,int n,int w,int h,int boundary,
+                             const double* weights,double* out,int* modes){
+ M2G_INDEX(i,count);
+ query_one(leaves[i].node,maps+size_t(i)*6,levels,n,w,h,boundary,weights,out+size_t(i)*NC,modes[i]);
 }
 }
 #ifndef M2G_CPU
@@ -303,6 +311,18 @@ extern "C" void* m2g_query_create_rgb(const float* rgb,int h,int w,int boundary,
   }
   p->n=desc.size();p->levels.put(desc.data(),p->n);p->weights.put(weights,7);
   ck(cudaDeviceSynchronize());return p.release();
+ }catch(const std::exception& e){last_error=e.what();return nullptr;}
+}
+// A leaf-color pyramid needs only the original RGB values at level zero.
+extern "C" void* m2g_query_create_color_rgb(const float* rgb,int h,int w,const double* weights){
+ try{
+  if(h<1||w<1||int64_t(h)*w>std::numeric_limits<int>::max()/NC)throw std::runtime_error("Invalid CUDA RGB shape");
+  auto p=std::make_unique<Pyramid>();p->h=h;p->w=w;p->boundary=0;p->n=1;
+  Dev<float> image;image.put(rgb,size_t(h)*w*3);
+  auto v=std::make_unique<Dev<float>>();v->reserve(size_t(h)*w*NC);
+  base_stats_kernel<<<(h*w+127)/128,128>>>(image.p,h,w,v->p);ck(cudaGetLastError());
+  Level l{v->p,nullptr,h,w};p->levels.put(&l,1);p->weights.put(weights,7);
+  p->values.push_back(std::move(v));ck(cudaDeviceSynchronize());return p.release();
  }catch(const std::exception& e){last_error=e.what();return nullptr;}
 }
 extern "C" int m2g_query_copy_level(void* ptr,int level,float* out,size_t count){
@@ -383,9 +403,7 @@ extern "C" int m2g_query_batch(void* ptr,const void* leaves,const double* maps,i
 // Read RGB directly from the already resident level-zero texture. This uses
 // the same polygon fan and seven-point quadrature as the ordinary color kernel.
 namespace {
-M2G_KERNEL void resident_color(M2G_INDEX_ARG(i) const Leaf* leaves,const double* maps,int n,const Level* levels,const double* weights,double* colors){
- M2G_INDEX(i,n);
- const Node& p=leaves[i].node;const double* J=maps+i*6;
+M2G_DEVICE void color_one(const Node& p,const double* J,const Level* levels,const double* weights,double* colors){
  const double bary[7][3]={{1./3,1./3,1./3},{.059715871789770,.470142064105115,.470142064105115},
  {.470142064105115,.059715871789770,.470142064105115},{.470142064105115,.470142064105115,.059715871789770},
  {.797426985353087,.101286507323456,.101286507323456},{.101286507323456,.797426985353087,.101286507323456},
@@ -402,7 +420,11 @@ M2G_KERNEL void resident_color(M2G_INDEX_ARG(i) const Leaf* leaves,const double*
    bilinear(levels[0],x,y,values);for(int k=0;k<3;++k)sums[k]+=(a*weights[q])*values[k];
   }
  }
- for(int k=0;k<3;++k)colors[3*i+k]=sums[k];
+ for(int k=0;k<3;++k)colors[k]=sums[k];
+}
+M2G_KERNEL void resident_color(M2G_INDEX_ARG(i) const Leaf* leaves,const double* maps,int n,const Level* levels,const double* weights,double* colors){
+ M2G_INDEX(i,n);
+ color_one(leaves[i].node,maps+size_t(i)*6,levels,weights,colors+size_t(i)*3);
 }
 }
 #ifndef M2G_CPU
@@ -425,3 +447,35 @@ extern "C" int m2g_query_colors(void* ptr,const void* leaves,const double* maps,
  }catch(const std::exception& e){last_error=e.what();return -1;}
 }
 #endif
+
+#ifndef M2G_CPU
+namespace {
+__global__ void resident_direct_kernel(const double* uv,int n,const Level* levels,const double* weights,double* out){
+ int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;
+ const double* p=uv+size_t(i)*6;
+ const double bary[7][3]={{1./3,1./3,1./3},{.059715871789770,.470142064105115,.470142064105115},
+ {.470142064105115,.059715871789770,.470142064105115},{.470142064105115,.470142064105115,.059715871789770},
+ {.797426985353087,.101286507323456,.101286507323456},{.101286507323456,.797426985353087,.101286507323456},
+ {.101286507323456,.101286507323456,.797426985353087}};
+ double sums[3]={0.,0.,0.};
+ for(int q=0;q<7;++q){
+  double u=(bary[q][0]*p[0]+bary[q][1]*p[2])+bary[q][2]*p[4];
+  double v=(bary[q][0]*p[1]+bary[q][1]*p[3])+bary[q][2]*p[5],values[NC];
+  bilinear(levels[0],u,v,values);
+  for(int k=0;k<3;++k)sums[k]+=weights[q]*values[k];
+ }
+ for(int k=0;k<3;++k)out[size_t(i)*3+k]=sums[k];
+}
+}
+extern "C" int m2g_query_direct_colors(void* ptr,const double* uv,int n,double* out){
+ try{
+  if(n<=0)return 0;
+  auto p=static_cast<Pyramid*>(ptr);if(!p)throw std::runtime_error("Null RGB pyramid");
+  auto& a=p->scratch_maps;auto& b=p->scratch_result;
+  a.put(uv,size_t(n)*6);b.reserve(size_t(n)*3);
+  resident_direct_kernel<<<(n+127)/128,128>>>(a.p,n,p->levels.p,p->weights.p,b.p);
+  ck(cudaGetLastError());b.get(out,size_t(n)*3);return 0;
+ }catch(const std::exception& e){last_error=e.what();return -1;}
+}
+#endif
+#include "resident_refine.h"

@@ -8,16 +8,16 @@ We evaluated four indoor scenes and two individual objects with 16 fixed renderi
 
 | Asset | CPU Gaussians | CUDA Gaussians | CPU time (s) | CUDA time (s) | PSNR (dB) | SSIM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| SAGE D | 2,518,264 | 2,518,264 | 37.89 | 36.92 | 26.30 | 0.9001 |
-| SAGE F | 2,522,262 | 2,522,262 | 39.61 | 38.51 | 27.43 | 0.8794 |
-| HyperScene H2 | 2,274,528 | 2,274,528 | 26.99 | 26.72 | 22.27 | 0.8367 |
-| HyperScene H3 | 36,652,350 | 36,652,284 | 307.16 | 314.70 | 19.75 | 0.7067 |
-| Sailboat | 447,795 | 447,795 | 17.06 | 17.48 | 26.14 | 0.9490 |
-| Tree | 112,536 | 112,536 | 4.40 | 4.14 | 26.38 | 0.9492 |
+| SAGE D | 2,518,264 | 2,518,264 | 37.89 | 23.00 | 26.30 | 0.9001 |
+| SAGE F | 2,522,262 | 2,522,262 | 39.61 | 22.07 | 27.43 | 0.8794 |
+| HyperScene H2 | 2,274,528 | 2,274,528 | 26.99 | 14.87 | 22.27 | 0.8367 |
+| HyperScene H3 | 36,652,350 | 36,652,284 | 307.16 | 95.92 | 19.75 | 0.7067 |
+| Sailboat | 447,795 | 447,795 | 17.06 | 11.57 | 26.14 | 0.9490 |
+| Tree | 112,536 | 112,536 | 4.40 | 2.79 | 26.38 | 0.9492 |
 
 CPU and CUDA produced identical Gaussian counts, source-triangle assignments and rendered RGB images for five assets (80 views). H3 has 66 additional CPU Gaussians across a small number of source triangles because of numerical differences in ray intersections and subdivision. Its mean PSNR differs by less than 0.000001 dB across the 16 views, and the mean absolute RGB difference is approximately 9.0e-9 on a [0, 1] scale.
 
-All six CUDA models and all of their source-triangle metadata files match the pre-CPU CUDA reference byte for byte.
+The optimized CUDA backend preserves all six model PLY files and all source-triangle metadata files byte for byte relative to the original implementation of the same algorithm. The six-scene total initialization time is 170.22 s, compared with 438.48 s before the CUDA execution optimizations (2.58× speedup).
 
 ## Detail control
 
@@ -38,9 +38,9 @@ Uniform rescaling tests at factors 0.1 and 10 preserved the subdivision count fo
 
 ## Installation and reproducibility
 
-- CPU-only initialization with CUDA devices hidden and the CUDA compiler disabled: 57 tests passed; 15 CUDA-specific cases skipped.
-- CUDA-enabled environment: 76 tests passed.
-- A wheel and source distribution were built successfully. The installed wheel automatically selected CPU and converted the included textured mesh with CUDA hidden and the CUDA compiler disabled.
+- CPU-only initialization with CUDA devices hidden and the CUDA compiler disabled: 57 tests passed; 21 CUDA-specific cases skipped.
+- CUDA-enabled environment: 82 tests passed.
+- A wheel and source distribution were built successfully. The installed wheel converted the included textured mesh with both backends. Automatic CPU selection was tested with CUDA devices hidden and the CUDA compiler disabled.
 
 The benchmark assets and their reference images are not distributed. Generate a small textured mesh and test both backends locally:
 
