@@ -37,6 +37,10 @@ Use `--detail 0.5` for twice the estimated observation distance or `--detail 2` 
 
 The command writes `model.ply` and source-triangle correspondence data. See the [algorithm](docs/algorithm.md) and [benchmarks](docs/benchmarks.md).
 
+## Experimental PBR-to-SH transfer
+
+The research branch includes a reusable, illumination-independent material bundle and direct spherical-harmonic transport for relighting. See [PBR-to-SH transfer](docs/pbr-sh-transfer.md) for its formulation, file format and commands.
+
 ## License
 
 [GPL-3.0-only](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES).

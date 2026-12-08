@@ -21,11 +21,13 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=8.3,<10", "plyfile>=1.1,<2"]
 cuda = ["warp-lang==1.18.0"]
+pbr-cuda = ["torch>=2.7,<3"]
 
 [project.scripts]
 texmesh2gs = "mesh2gaussian.cli:main"
 texmesh2gs-local = "mesh2gaussian.cli:local_main"
 mesh2gaussian = "mesh2gaussian.cli:main"
+texmesh2gs-pbr = "mesh2gaussian.pbr_cli:main"
 
 [tool.setuptools]
 packages = ["mesh2gaussian"]
