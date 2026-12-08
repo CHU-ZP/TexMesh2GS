@@ -122,7 +122,37 @@ def _blender_material(name):
                             bsdf.inputs["Roughness"].default_value, name)
 
 
-def _normal_array(source, metadata, groups, override):
+def _repair_corner_normals(world, polygon_world, triangles, orientation, name):
+    """Fill undefined shading corners from their face without changing valid corners.
+
+    Polygon normals retain Blender's shading orientation under reflected transforms.
+    The geometric fallback uses the same orientation, rather than world winding.
+    """
+    world = world.copy()
+    lengths = np.linalg.norm(world, axis=2)
+    invalid = (lengths <= 1e-12) | ~np.isfinite(lengths)
+    count = int(invalid.sum())
+    if not count:
+        return world, 0
+    affected = invalid.any(axis=1)
+    fallback = polygon_world[affected].copy()
+    length = np.linalg.norm(fallback, axis=1)
+    missing = (length <= 1e-12) | ~np.isfinite(length)
+    if missing.any():
+        t = triangles[affected][missing]
+        fallback[missing] = orientation*np.cross(t[:,1]-t[:,0], t[:,2]-t[:,0])
+        length = np.linalg.norm(fallback, axis=1)
+    if (length <= 0).any() or not np.isfinite(length).all():
+        raise ValueError(f"Cannot recover corner normals from degenerate face: {name}")
+    fallback /= length[:,None]
+    selected = world[affected]
+    mask = invalid[affected]
+    selected[mask] = np.broadcast_to(fallback[:,None,:], selected.shape)[mask]
+    world[affected] = selected
+    return world, count
+
+
+def _normal_array(source, metadata, groups, override, *, repairs=None):
     """Recover evaluated corner shading normals in the original face order."""
     import bpy
     bpy.ops.wm.open_mainfile(filepath=str(source), load_ui=False, use_scripts=False)
@@ -163,15 +193,26 @@ def _normal_array(source, metadata, groups, override):
             mesh.corner_normals.foreach_get("vector", normals.ravel())
             world = normals.astype(np.float64)@inverse
             length = np.linalg.norm(world, axis=1)
-            if (length <= 1e-12).any() or not np.isfinite(world).all():
-                raise ValueError(f"Invalid corner normals: {name}")
-            world /= length[:,None]
+            valid = (length > 1e-12) & np.isfinite(length)
+            world[valid] /= length[valid,None]
+            polygon = np.empty((len(mesh.polygons),3), np.float64)
+            mesh.polygons.foreach_get("normal", polygon.ravel())
+            polygon = polygon@inverse
+            polygon_ids = np.empty(len(mesh.loop_triangles), np.int32)
+            mesh.loop_triangles.foreach_get("polygon_index", polygon_ids)
+            repaired = 0
             for g in object_groups:
                 first, last = g["faces"]
                 ids = loop_tri[first:last]
                 if not np.allclose(vertices[indices[ids]], tri[first:last], atol=1e-9, rtol=1e-9):
                     raise ValueError(f"Triangle correspondence changed: {name}")
-                corner[first:last] = world[loops[ids]]
+                fixed, count = _repair_corner_normals(
+                    world[loops[ids]], polygon[polygon_ids[ids]], tri[first:last],
+                    np.sign(np.linalg.det(matrix[:3,:3])), name)
+                corner[first:last] = fixed
+                repaired += count
+            if repairs is not None and repaired:
+                repairs.append(dict(object=name, repaired_triangle_corners=repaired))
         finally:
             evaluated.to_mesh_clear()
     return corner, params
@@ -211,7 +252,8 @@ def attach(initialization, output, table_path, *, source=None, sage_layout=None,
     if cursor != len(chart):
         raise ValueError("Material groups do not cover all faces")
     override = sage_materials(sage_layout) if sage_layout else {}
-    corners, params = _normal_array(source, md, groups, override)
+    normal_repairs = []
+    corners, params = _normal_array(source, md, groups, override, repairs=normal_repairs)
     mat = np.asarray([(g["metallic"], g["roughness"]) for g in params], np.float32)
     table_path = Path(table_path).resolve(strict=True)
     table = TransferTable.load(table_path)
@@ -268,6 +310,8 @@ def attach(initialization, output, table_path, *, source=None, sage_layout=None,
                         degree_out=table.degree_out, backface=table.backface,
                         base_color="linear RGB recovered from SH0 area-integrated sRGB",
                         normal="interpolated evaluated Mesh corner normals in world coordinates",
+                        normal_repair_policy="invalid corners: polygon normal, then oriented geometric triangle normal",
+                        normal_repairs=normal_repairs,
                         transfer_storage="canonical-normal four-basis LUT + per-Gaussian material/normal",
                         files_sha256=files, seconds=time.perf_counter()-tick)
         (stage/"manifest.json").write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+"\n")

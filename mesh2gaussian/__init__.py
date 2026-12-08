@@ -1,6 +1,6 @@
 """Training-free textured-mesh to Gaussian initialization."""
 
-__version__ = "1.4.1"
+__version__ = "1.4.2"
 LOCAL_OBSERVATION_VERSION = "texmesh2gs_local_observation_v1_20261208"
 VERSION = LOCAL_OBSERVATION_VERSION
 
