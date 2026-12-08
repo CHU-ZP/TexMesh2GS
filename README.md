@@ -1,25 +1,25 @@
 # TexMesh2GS
 
-TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. Version 1.2 estimates local observation distances from mesh geometry and free space, then adaptively subdivides triangles using projected pixel size and covariance-weighted texture variation. No camera poses or global point budget are required.
+TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It estimates local observation distances from mesh geometry and free space, then adaptively subdivides triangles using projected pixel size and covariance-weighted texture variation. No camera poses or global point budget are required.
 
 Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2Splat](https://github.com/electronicarts/mesh2splat).
 
 ## Rendering comparison
 
-Mesh → Gaussian → Mesh, with matched camera views throughout.
+Mesh → Gaussian → Mesh.
 
 <p align="center">
   <img src="assets/demos/ship.gif" width="48%" alt="Ship: Mesh and Gaussian comparison">
   <img src="assets/demos/tree.gif" width="48%" alt="Tree: Mesh and Gaussian comparison">
   <br>
-  <sub><b>Ship (left) · Tree (right)</b></sub>
+  <sub><b>Individual objects</b></sub>
 </p>
 
 <p align="center">
   <img src="assets/demos/h2.gif" width="48%" alt="H2: Mesh and Gaussian comparison">
   <img src="assets/demos/h3.gif" width="48%" alt="H3: Mesh and Gaussian comparison">
   <br>
-  <sub><b>Indoor scene H2 (left) · H3 (right)</b></sub>
+  <sub><b>Indoor scenes</b></sub>
 </p>
 
 ## Quick start
@@ -33,14 +33,7 @@ texmesh2gs-local scene.blend --output-dir output --detail 1
 
 Use `--detail 0.5` for twice the estimated observation distance or `--detail 2` for half the distance. Larger values preserve finer detail. The equivalent option is `--distance-scale`.
 
-The original v1.1 Exact method remains available on CPU and CUDA:
-
-```bash
-python -m pip install .
-texmesh2gs scene.blend --output-dir output --device auto
-```
-
-Both methods write `model.ply` and source-triangle correspondence data. See the [algorithm](docs/algorithm.md) and [benchmarks](docs/benchmarks.md).
+The command writes `model.ply` and source-triangle correspondence data. See the [algorithm](docs/algorithm.md) and [benchmarks](docs/benchmarks.md).
 
 ## License
 
