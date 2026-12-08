@@ -24,12 +24,14 @@ Mesh → Gaussian → Mesh.
 
 ## Quick start
 
-Requires Linux, Python 3.13 and a C++17 compiler. The local-observation method requires an NVIDIA GPU and CUDA Toolkit with `nvcc`.
+Requires Linux, Python 3.13 and a C++17 compiler. CUDA acceleration additionally requires an NVIDIA GPU and CUDA Toolkit with `nvcc`.
 
 ```bash
-python -m pip install '.[cuda]'
-texmesh2gs-local scene.blend --output-dir output --detail 1
+python -m pip install .
+texmesh2gs scene.blend --output-dir output --detail 1 --device auto
 ```
+
+Use `--device cpu` or `--device cuda` to select a backend. Both use the same algorithm.
 
 Use `--detail 0.5` for twice the estimated observation distance or `--detail 2` for half the distance. Larger values preserve finer detail. The equivalent option is `--distance-scale`.
 

@@ -5,11 +5,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytestmark = pytest.mark.skipif(os.getenv('MESH2GS_TEST_CUDA') != '1',
-                                reason='CUDA test opt-in')
+BACKENDS = ['cpu'] + (['cuda'] if os.getenv('MESH2GS_TEST_CUDA') == '1' else [])
 
 
-def test_local_observation_scale_and_detail():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_local_observation_scale_and_detail(backend):
+    ray_device = "cpu" if backend == "cpu" else "cuda:0"
     from mesh2gaussian.observation_field import estimate, ObservationField
     from mesh2gaussian.local_observation import refine, RMAX
     from mesh2gaussian.texture_partition import triangle_frames
@@ -31,20 +32,20 @@ def test_local_observation_scale_and_detail():
                            'geometry_splits','cpu_cut_fallbacks','numerical_stops',
                            'depth_stops','max_leaf_radius_pixels','mip_filtered_roots'), 0)
         out = refine(l,np.zeros((1,3,2)),a,m,C,t[:1,0],b,rho,np.zeros(1,np.int32),
-                     field,None,None,None,np.array([.4,.5,.6]),st)
+                     field,None,None,None,np.array([.4,.5,.6]),st,device=backend)
         assert st['numerical_stops'] == st['depth_stops'] == 0
         assert st['max_leaf_radius_pixels'] <= RMAX + 1e-5
         return len(out[0])
 
-    ref,_ = estimate(tri,g)
+    ref,_ = estimate(tri,g,device=ray_device)
     counts = []
     for scale in (.1,1.,10.):
-        arr,_ = estimate(tri*scale,g)
+        arr,_ = estimate(tri*scale,g,device=ray_device)
         np.testing.assert_allclose(arr['face_distance']/scale, ref['face_distance'], rtol=1e-3)
         counts.append(count(tri*scale,arr,1.))
     assert len(set(counts)) == 1
     both = np.concatenate([tri,tri+np.array([100.,0.,0.])])
-    arr,_ = estimate(both,g+[dict(object_index=1,faces=[len(tri),2*len(tri)])])
+    arr,_ = estimate(both,g+[dict(object_index=1,faces=[len(tri),2*len(tri)])],device=ray_device)
     np.testing.assert_allclose(arr['face_distance'][:len(tri)], ref['face_distance'], rtol=1e-3)
     assert count(tri,ref,.5) < count(tri,ref,1.) < count(tri,ref,2.)
 

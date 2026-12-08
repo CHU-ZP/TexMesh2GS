@@ -1,4 +1,4 @@
-#include <cuda_runtime.h>
+#include "kernel_execution.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
@@ -16,6 +16,7 @@ struct Node { int root,n,depth,pad; uint64_t key; P p[V]; };
 struct Leaf { Node node; double m[6]; };
 static_assert(sizeof(Node)==280 && sizeof(Leaf)==328,"layout");
 thread_local std::string last_error;
+#ifndef M2G_CPU
 void ck(cudaError_t e){if(e!=cudaSuccess)throw std::runtime_error(cudaGetErrorString(e));}
 template<class T>struct Dev{
     T* p=nullptr;size_t cap=0;
@@ -24,15 +25,16 @@ template<class T>struct Dev{
     void put(const T* a,size_t n){reserve(n);if(n)ck(cudaMemcpy(p,a,n*sizeof(T),cudaMemcpyHostToDevice));}
     void get(T* a,size_t n){if(n)ck(cudaMemcpy(a,p,n*sizeof(T),cudaMemcpyDeviceToHost));}
 };
-__device__ inline P sub(P a,P b){return {a.x-b.x,a.y-b.y};}
-__device__ inline double cross(P a,P b){return a.x*b.y-a.y*b.x;}
-__device__ inline double dot(P a,P b){return a.x*b.x+a.y*b.y;}
-__device__ double area(const Node& p){
+#endif
+M2G_DEVICE inline P sub(P a,P b){return {a.x-b.x,a.y-b.y};}
+M2G_DEVICE inline double cross(P a,P b){return a.x*b.y-a.y*b.x;}
+M2G_DEVICE inline double dot(P a,P b){return a.x*b.x+a.y*b.y;}
+M2G_DEVICE double area(const Node& p){
     if(p.n<3)return 0.;
     double s=0.;for(int i=0;i<p.n;++i)s+=cross(sub(p.p[i],p.p[0]),sub(p.p[(i+1)%p.n],p.p[0]));
     return .5*fabs(s);
 }
-__device__ bool moments(const Node& p,double* out){
+M2G_DEVICE bool moments(const Node& p,double* out){
     if(p.n<3)return false;
     double mass=0.,mx=0.,my=0.;
     for(int i=1;i+1<p.n;++i){
@@ -55,7 +57,7 @@ __device__ bool moments(const Node& p,double* out){
     for(int i=0;i<6;++i)if(!isfinite(out[i]))return false;
     return true;
 }
-__device__ bool clip(const Node& p,P d,double cut,Node& out){
+M2G_DEVICE bool clip(const Node& p,P d,double cut,Node& out){
     out.root=p.root;out.depth=p.depth+1;out.key=p.key;out.pad=0;out.n=0;
     for(int i=0;i<p.n;++i){
         P a=p.p[i],b=p.p[(i+1)%p.n];double u=dot(a,d)-cut,v=dot(b,d)-cut;
@@ -68,10 +70,11 @@ __device__ bool clip(const Node& p,P d,double cut,Node& out){
     for(int k=out.n;k<V;++k)out.p[k]={0.,0.};
     return out.n>=3;
 }
-__global__ void wave(const Node* in,int n,Node* next,Leaf* leaves,int* counters,
+#ifndef M2G_CPU
+M2G_KERNEL void wave(M2G_INDEX_ARG(i) const Node* in,int n,Node* next,Leaf* leaves,int* counters,
                      const double* limits,const uint8_t* textured,int* status,int* stats,
                      double area_limit,double scene2,double gw,double tw,double threshold,double min_child){
-    int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;
+    M2G_INDEX(i,n);
     Node p=in[i];int root=p.root;if(status[root])return;
     double m[6];if(!moments(p,m)){atomicExch(status+root,1);return;}
     double a=m[3],b=m[4],d=m[5],gap=hypot(a-d,2.*b),extent=6.*(a+d+gap),cap=limits[root];
@@ -102,16 +105,17 @@ __global__ void wave(const Node* in,int n,Node* next,Leaf* leaves,int* counters,
     atomicAdd(stats+root*2,area_ex?1:0);
     atomicAdd(stats+root*2+1,(!area_ex&&err<=threshold)?1:0);
 }
-__device__ inline int wrap(int x,int n){int v=x%n;return v<0?v+n:v;}
-__device__ void lookup(const float* tex,int h,int w,double u,double v,double* out){
+#endif
+M2G_DEVICE inline int wrap(int x,int n){int v=x%n;return v<0?v+n:v;}
+M2G_DEVICE void lookup(const float* tex,int h,int w,double u,double v,double* out){
     u-=floor(u);v-=floor(v);double x=u*w-.5,y=(1.-v)*h-.5;int ix=(int)floor(x),iy=(int)floor(y);
     double fx=x-ix,fy=y-iy;int x0=wrap(ix,w),x1=wrap(ix+1,w),y0=wrap(iy,h),y1=wrap(iy+1,h);
     for(int k=0;k<3;++k)
         out[k]=(1.-fx)*(1.-fy)*tex[(y0*w+x0)*3+k]+fx*(1.-fy)*tex[(y0*w+x1)*3+k]+(1.-fx)*fy*tex[(y1*w+x0)*3+k]+fx*fy*tex[(y1*w+x1)*3+k];
 }
-__global__ void color_kernel(const Leaf* leaves,const double* mappings,int n,const float* tex,int h,int w,
+M2G_KERNEL void color_kernel(M2G_INDEX_ARG(i) const Leaf* leaves,const double* mappings,int n,const float* tex,int h,int w,
                              const double* weights,double* colors){
-    int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;
+    M2G_INDEX(i,n);
     const Node& p=leaves[i].node;const double* J=mappings+i*6;
     const double bary[7][3]={{1./3,1./3,1./3},{.059715871789770,.470142064105115,.470142064105115},
         {.470142064105115,.059715871789770,.470142064105115},{.470142064105115,.470142064105115,.059715871789770},
@@ -131,8 +135,8 @@ __global__ void color_kernel(const Leaf* leaves,const double* mappings,int n,con
     }
     for(int k=0;k<3;++k)colors[3*i+k]=sums[k];
 }
-__global__ void direct_color_kernel(const double* uv,int n,const float* tex,int h,int w,const double* weights,double* colors){
- int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;
+M2G_KERNEL void direct_color_kernel(M2G_INDEX_ARG(i) const double* uv,int n,const float* tex,int h,int w,const double* weights,double* colors){
+ M2G_INDEX(i,n);
  const double* p=uv+size_t(i)*6;
  const double bary[7][3]={{1./3,1./3,1./3},{.059715871789770,.470142064105115,.470142064105115},
  {.470142064105115,.059715871789770,.470142064105115},{.470142064105115,.470142064105115,.059715871789770},
@@ -148,6 +152,7 @@ __global__ void direct_color_kernel(const double* uv,int n,const float* tex,int 
  for(int k=0;k<3;++k)colors[size_t(i)*3+k]=sums[k];
 }
 }
+#ifndef M2G_CPU
 extern "C" const char* m2g_cuda_error(){return last_error.c_str();}
 extern "C" void m2g_cuda_free(void* p){std::free(p);}
 extern "C" int m2g_cuda_geometry(const double* roots,const double* limits,const uint8_t* textured,int n,
@@ -200,10 +205,11 @@ extern "C" int m2g_cuda_direct_colors(const double* uv,int n,const float* textur
  }catch(const std::exception& e){last_error=e.what();return -1;}
 }
 
+#endif
 // Covariance-weighted local texture cuts. Each input leaf produces exactly two
 // ordered children or a status requiring the reference original-face CPU path.
 namespace {
-__device__ bool cov_axes(const double* m,P& major,P& minor,double& lmax,double& lmin){
+M2G_DEVICE bool cov_axes(const double* m,P& major,P& minor,double& lmax,double& lmin){
     double a=m[3],b=m[4],d=m[5],gap=hypot(a-d,2.*b);
     if(!isfinite(gap)||gap<=1e-12*fmax(a+d,1e-300)||fabs(a-d)<=1e-12*gap)return false;
     lmax=.5*(a+d+gap);lmin=.5*(a+d-gap);
@@ -212,16 +218,16 @@ __device__ bool cov_axes(const double* m,P& major,P& minor,double& lmax,double& 
     major.x/=n;major.y/=n;minor={-major.y,major.x};
     return isfinite(lmax)&&isfinite(lmin)&&lmax>0.;
 }
-__device__ double aspect_m(const double* m){
+M2G_DEVICE double aspect_m(const double* m){
     double a=m[3],b=m[4],d=m[5],gap=hypot(a-d,2.*b);
     double hi=fmax(.5*(a+d+gap),1e-300),lo=fmax(.5*(a+d-gap),fmax(hi*1e-16,1e-300));
     return sqrt(hi/lo);
 }
-__device__ double importance(P e,double lam,const double* J,const double* S){
+M2G_DEVICE double importance(P e,double lam,const double* J,const double* S){
     double u=J[0]*e.x+J[1]*e.y,v=J[2]*e.x+J[3]*e.y;
     return fmax(lam,0.)*fmax(S[4]*u*u+2.*S[5]*u*v+S[6]*v*v,0.);
 }
-__device__ bool cut_local(const Leaf& in,P dir,double min_child,Leaf& left,Leaf& right){
+M2G_DEVICE bool cut_local(const Leaf& in,P dir,double min_child,Leaf& left,Leaf& right){
     const Node& p=in.node;
     if((fabs(dir.x)>=fabs(dir.y)?dir.x:dir.y)<0.){dir.x=-dir.x;dir.y=-dir.y;}
     double lo=dot(p.p[0],dir),hi=lo;
@@ -234,10 +240,10 @@ __device__ bool cut_local(const Leaf& in,P dir,double min_child,Leaf& left,Leaf&
     right.node.key=p.key|(uint64_t(1)<<(63-p.depth));
     return true;
 }
-__global__ void local_split_kernel(const Leaf* src,const double* mappings,const double* stats,
+M2G_KERNEL void local_split_kernel(M2G_INDEX_ARG(i) const Leaf* src,const double* mappings,const double* stats,
         const uint8_t* is_texture,int n,double min_child,double guard,
         Leaf* dst,int* status,int* guards,int* directions){
-    int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;
+    M2G_INDEX(i,n);
     const Leaf& p=src[i];
     status[i]=0;guards[i]=0;directions[i]=0;
     P major,minor;double hi,lo;
@@ -270,6 +276,7 @@ __global__ void local_split_kernel(const Leaf* src,const double* mappings,const 
     dst[2*i]=l;dst[2*i+1]=r;
 }
 }
+#ifndef M2G_CPU
 extern "C" int m2g_cuda_local_split(const void* src,const double* mappings,const double* stats,
         const uint8_t* is_texture,int n,double min_child,double guard,
         void* dst,int* status,int* guards,int* directions){
@@ -282,3 +289,21 @@ extern "C" int m2g_cuda_local_split(const void* src,const double* mappings,const
         return 0;
     }catch(const std::exception& e){last_error=e.what();return 1;}
 }
+#else
+
+extern "C" const char* m2g_cuda_error(){return last_error.c_str();}
+extern "C" int m2g_cuda_local_split(const void* src,const double* mappings,const double* stats,
+        const uint8_t* is_texture,int n,double min_child,double guard,
+        void* dst,int* status,int* guards,int* directions){
+    m2g_cpu_rows(n,[&](int i){local_split_kernel(i,(const Leaf*)src,mappings,stats,is_texture,n,min_child,guard,(Leaf*)dst,status,guards,directions);});
+    return 0;
+}
+extern "C" int m2g_cuda_direct_colors(const double* uv,int n,const float* texture,int h,int w,const double* weights,double* out){
+    m2g_cpu_rows(n,[&](int i){direct_color_kernel(i,uv,n,texture,h,w,weights,out);});
+    return 0;
+}
+extern "C" int m2g_cuda_colors(const void* leaves,const double* mapping,int n,const float* texture,int h,int w,const double* weights,double* out){
+    m2g_cpu_rows(n,[&](int i){color_kernel(i,(const Leaf*)leaves,mapping,n,texture,h,w,weights,out);});
+    return 0;
+}
+#endif

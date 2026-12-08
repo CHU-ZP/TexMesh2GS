@@ -24,7 +24,7 @@ def library():
     flags=('-std=c++17','-O3','--fmad=false','-arch='+arch,'-Xcompiler=-fPIC','-shared')
     cache=Path(os.environ.get('RUNTIME',Path.home()/'.cache/mesh2gaussian'))/'native_cuda'
     cache.mkdir(parents=True,exist_ok=True)
-    key=hashlib.sha256(_SOURCE.read_bytes()+repr((nvcc,flags)).encode()).hexdigest()[:24]
+    key=hashlib.sha256(_SOURCE.read_bytes()+_SOURCE.with_name("kernel_execution.h").read_bytes()+repr((nvcc,flags)).encode()).hexdigest()[:24]
     so=cache/f'texture_partition_cuda-{key}.so'
     with (cache/f'{key}.lock').open('a') as f:
         fcntl.flock(f,fcntl.LOCK_EX)

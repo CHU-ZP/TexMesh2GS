@@ -1,6 +1,6 @@
 {
   "version": "texmesh2gs_local_observation_v1_20261208",
-  "device": "cuda",
+  "device": "auto",
   "detail": 1.0,
   "reference_width": 1280,
   "reference_horizontal_fov": 70.0,
@@ -19,7 +19,10 @@
   "model_point_limit": null,
   "opacity": 0.99,
   "observation_estimation": {
-    "anchor_count": [24, 192],
+    "anchor_count": [
+      24,
+      192
+    ],
     "neighbour_count": 24,
     "rays_per_anchor": 30,
     "max_ray_hits": 6,
@@ -28,6 +31,9 @@
     "finite_gap_quantile": 0.75,
     "open_distance_support": 2.0,
     "distance_floor_context": 0.75,
-    "distance_clamp_support": [0.02, 12.0]
+    "distance_clamp_support": [
+      0.02,
+      12.0
+    ]
   }
 }

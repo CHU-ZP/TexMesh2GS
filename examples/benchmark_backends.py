@@ -25,7 +25,7 @@ def main():
             [sys.executable, "-m", "mesh2gaussian", str(scene), "--output-dir", str(dest), "--device", device],
             check=True,
         )
-        report = json.loads((dest / "texture_partition_report.json").read_text())
+        report = json.loads((dest / "report.json").read_text())
         results[device] = {
             "seconds": report["timings_seconds"]["total"],
             "wall_seconds": time.perf_counter() - tick,

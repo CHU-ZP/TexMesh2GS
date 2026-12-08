@@ -1,12 +1,14 @@
-#include <cuda_runtime.h>
+#include "kernel_execution.h"
 #include <cstdint>
 #include <cmath>
 #include <memory>
+#include <vector>
 #include <stdexcept>
 #include <string>
 #include <limits>
 namespace {
 thread_local std::string last_error;
+#ifndef M2G_CPU
 void ck(cudaError_t e){if(e!=cudaSuccess)throw std::runtime_error(cudaGetErrorString(e));}
 template<class T>struct Dev{
  T* p=nullptr;size_t cap=0;
@@ -16,18 +18,23 @@ template<class T>struct Dev{
  void put(const T*a,size_t n){reserve(n);if(n)ck(cudaMemcpy(p,a,n*sizeof(T),cudaMemcpyHostToDevice));}
  void get(T*a,size_t n){if(n)ck(cudaMemcpy(a,p,n*sizeof(T),cudaMemcpyDeviceToHost));}
 };
+#endif
 struct P3{double x,y,z;};
 struct Frame{double local[6],basis[6],normal[3],area,mean[2],cov[4],alt[3];};
 static_assert(sizeof(Frame)==200,"frame layout");
+#ifndef M2G_CPU
 struct Frames{Dev<double> triangles;Dev<Frame> data;int n;};
-__device__ inline P3 sub(P3 a,P3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
-__device__ inline P3 cross(P3 a,P3 b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
-__device__ inline double dot(P3 a,P3 b){return (a.x*b.x+a.y*b.y)+a.z*b.z;}
-__device__ inline double length(P3 a){return sqrt(dot(a,a));}
-__device__ inline P3 divide(P3 a,double d){return {a.x/d,a.y/d,a.z/d};}
-__device__ inline P3 load3(const double*p){return {p[0],p[1],p[2]};}
-__global__ void frames_kernel(const double* tri,int n,Frame* frames,int* status){
- int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=n)return;
+#else
+struct Frames{std::vector<double> triangles;const Frame* data;int n;};
+#endif
+M2G_DEVICE inline P3 sub(P3 a,P3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
+M2G_DEVICE inline P3 cross(P3 a,P3 b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
+M2G_DEVICE inline double dot(P3 a,P3 b){return (a.x*b.x+a.y*b.y)+a.z*b.z;}
+M2G_DEVICE inline double length(P3 a){return sqrt(dot(a,a));}
+M2G_DEVICE inline P3 divide(P3 a,double d){return {a.x/d,a.y/d,a.z/d};}
+M2G_DEVICE inline P3 load3(const double*p){return {p[0],p[1],p[2]};}
+M2G_KERNEL void frames_kernel(M2G_INDEX_ARG(i) const double* tri,int n,Frame* frames,int* status){
+ M2G_INDEX(i,n);
  const double* t=tri+size_t(i)*9;P3 p[3]={load3(t),load3(t+3),load3(t+6)};
  P3 edges[3]={sub(p[1],p[0]),sub(p[2],p[1]),sub(p[0],p[2])};
  double q[3]={dot(edges[0],edges[0]),dot(edges[1],edges[1]),dot(edges[2],edges[2])};
@@ -50,7 +57,7 @@ __global__ void frames_kernel(const double* tri,int n,Frame* frames,int* status)
 }
 // Symmetric positive-semidefinite 2x2 eigensystem adapted from LAPACK DLAEV2.
 // See THIRD_PARTY_NOTICES for the LAPACK copyright and license.
-__device__ bool eig2(double a,double b,double d,double& minor,double& major,double& x,double& y){
+M2G_DEVICE bool eig2(double a,double b,double d,double& minor,double& major,double& x,double& y){
  if(!isfinite(a)||!isfinite(b)||!isfinite(d))return false;
  if(b==0.){
   if(a>d){major=a;minor=d;x=1.;y=0.;}
@@ -73,7 +80,7 @@ __device__ bool eig2(double a,double b,double d,double& minor,double& major,doub
  if(df>=0){double t=x;x=-y;y=t;}
  return true;
 }
-__device__ bool quat(P3 a,P3 b,P3 n,double* q){
+M2G_DEVICE bool quat(P3 a,P3 b,P3 n,double* q){
  const double R[3][3]={{a.x,b.x,n.x},{a.y,b.y,n.y},{a.z,b.z,n.z}};
  double tr=(R[0][0]+R[1][1])+R[2][2],score[4]={R[0][0],R[1][1],R[2][2],tr};
  int k=0;for(int i=1;i<4;++i)if(score[i]>score[k])k=i;
@@ -89,7 +96,7 @@ __device__ bool quat(P3 a,P3 b,P3 n,double* q){
  q[0]=v[3]/s;q[1]=v[0]/s;q[2]=v[1]/s;q[3]=v[2]/s;
  return true;
 }
-__device__ bool barycentric(const Frame& f,const double* center,double* b){
+M2G_DEVICE bool barycentric(const Frame& f,const double* center,double* b){
  double a=f.local[2]-f.local[0],c=f.local[4]-f.local[0],d=f.local[3]-f.local[1],e=f.local[5]-f.local[1];
  double r=center[0]-f.local[0],s=center[1]-f.local[1];
  if(fabs(d)>fabs(a)){double t=a;a=d;d=t;t=c;c=e;e=t;t=r;r=s;s=t;}
@@ -102,11 +109,11 @@ __device__ bool barycentric(const Frame& f,const double* center,double* b){
  double w=(b[0]+b[1])+b[2];if(!(w>0.))return false;
  for(int j=0;j<3;++j)b[j]/=w;return true;
 }
-__device__ inline double srgb(double v){v=fmin(fmax(v,0.),1.);return v<=.0031308?v*12.92:1.055*pow(v,1./2.4)-.055;}
-__global__ void pack_kernel(const double* tri,const Frame* frames,int nt,const int* faces,
+M2G_DEVICE inline double srgb(double v){v=fmin(fmax(v,0.),1.);return v<=.0031308?v*12.92:1.055*pow(v,1./2.4)-.055;}
+M2G_KERNEL void pack_kernel(M2G_INDEX_ARG(i) const double* tri,const Frame* frames,int nt,const int* faces,
  const double* centers,const double* cov,const double* colors,const double* areas,int count,
  double sigma,double opacity,float* rows,double* bary,uint8_t* boundary,uint8_t* frozen,int* status){
- int i=blockIdx.x*blockDim.x+threadIdx.x;if(i>=count)return;status[i]=1;
+ M2G_INDEX(i,count);status[i]=1;
  int face=faces[i];if(face<0||face>=nt)return;
  const Frame& f=frames[face];const double* p=tri+size_t(face)*9;
  const double* c=cov+size_t(i)*4;double minor,major,x,y;
@@ -138,6 +145,7 @@ __global__ void pack_kernel(const double* tri,const Frame* frames,int nt,const i
  bary[size_t(i)*2]=b[0];bary[size_t(i)*2+1]=b[1];boundary[i]=test<bound;frozen[i]=fr;status[i]=0;
 }
 }
+#ifndef M2G_CPU
 extern "C" const char* m2g_pack_error(){return last_error.c_str();}
 extern "C" void* m2g_frame_create(const double* triangles,int n,void* host_frames,int* host_status){
  try{
@@ -161,3 +169,26 @@ extern "C" int m2g_pack_rows(void* ptr,const int* faces,const double* center,con
   r.get(rows,size_t(count)*17);ba.get(bary,size_t(count)*2);bd.get(boundary,count);fr.get(frozen,count);st.get(status,count);return 0;
  }catch(const std::exception& e){last_error=e.what();return -1;}
 }
+#else
+
+extern "C" const char* m2g_pack_error(){return last_error.c_str();}
+extern "C" void* m2g_frame_create(const double* triangles,int n,void* host_frames,int* host_status){
+ try {
+  if(n<1)throw std::runtime_error("No triangles");
+  auto f=std::make_unique<Frames>();f->n=n;
+  f->triangles.assign(triangles,triangles+size_t(n)*9);
+  auto frames=(Frame*)host_frames;f->data=frames;
+  m2g_cpu_rows(n,[&](int i){frames_kernel(i,f->triangles.data(),n,frames,host_status);});
+  return f.release();
+ }catch(const std::exception& e){last_error=e.what();return nullptr;}
+}
+extern "C" void m2g_frame_destroy(void* ptr){delete (Frames*)ptr;}
+extern "C" int m2g_pack_rows(void* ptr,const int* faces,const double* center,const double* cov,const double* colors,const double* areas,
+ int count,double sigma,double opacity,float* rows,double* bary,uint8_t* boundary,uint8_t* frozen,int* status){
+ try {
+  auto f=(Frames*)ptr;if(!f)throw std::runtime_error("Null CPU frame cache");
+  m2g_cpu_rows(count,[&](int i){pack_kernel(i,f->triangles.data(),f->data,f->n,faces,center,cov,colors,areas,count,sigma,opacity,rows,bary,boundary,frozen,status);});
+  return 0;
+ }catch(const std::exception& e){last_error=e.what();return -1;}
+}
+#endif

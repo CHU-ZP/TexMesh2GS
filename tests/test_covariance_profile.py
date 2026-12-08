@@ -10,8 +10,7 @@ from mesh2gaussian.texture_partition_v1 import Backend
 def test_fixed_covariance_configuration():
     config = json.loads((Path(__file__).resolve().parents[1] /
                          'configs/texmesh2gs_covariance_exact_v1.json').read_text())
-    assert mesh2gaussian.initialize_mesh2gaussian is covariance.initialize_mesh2gaussian
-    assert config['version'] == mesh2gaussian.VERSION == covariance.VERSION
+    assert config['version'] == covariance.VERSION
     assert config['algorithm'] == covariance.ALGORITHM
     assert config['cpu_acceleration'] == covariance.CPU_ACCELERATION
     assert config['cuda_acceleration'] == covariance.CUDA_ACCELERATION

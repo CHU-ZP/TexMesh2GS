@@ -17,7 +17,7 @@ def library():
     flags=('-std=c++17','-O3','--fmad=false','-arch='+arch,'-Xcompiler=-fPIC','-shared')
     cache=Path(os.environ.get('RUNTIME',Path.home()/'.cache/mesh2gaussian'))/'native_cuda'
     cache.mkdir(parents=True,exist_ok=True)
-    key=hashlib.sha256(_SOURCE.read_bytes()+repr((nvcc,flags)).encode()).hexdigest()[:24]
+    key=hashlib.sha256(_SOURCE.read_bytes()+_SOURCE.with_name("kernel_execution.h").read_bytes()+repr((nvcc,flags)).encode()).hexdigest()[:24]
     so=cache/f'texture_pack_cuda-{key}.so'
     with (cache/f'{key}.lock').open('a') as f:
         fcntl.flock(f,fcntl.LOCK_EX)
@@ -32,14 +32,14 @@ def library():
     l.m2g_pack_rows.argtypes=[V,V,V,V,V,V,I,D,D,V,V,V,V,V];l.m2g_pack_rows.restype=I
     return l
 class CudaFrameCache:
-    def __init__(self,triangles):
+    def __init__(self,triangles,*,kernel_library=None,device="cuda"):
         t=time.perf_counter()
-        self.handle=None;self.lib=library();self.triangles=np.asarray(triangles)
+        self.handle=None;self.device=device;self.lib=(kernel_library or library)();self.triangles=np.asarray(triangles)
         tri=np.ascontiguousarray(triangles,np.float64)
         if tri.shape!=(len(tri),3,3):raise ValueError('Invalid triangles')
         self.frames=np.empty(len(tri),FRAME_DTYPE);status=np.empty(len(tri),np.int32)
         self.handle=self.lib.m2g_frame_create(ptr(tri),len(tri),ptr(self.frames),ptr(status))
-        if not self.handle:raise RuntimeError('CUDA frame cache: '+self.lib.m2g_pack_error().decode())
+        if not self.handle:raise RuntimeError(self.device.upper()+' frame cache: '+self.lib.m2g_pack_error().decode())
         if status.any():raise ValueError('Degenerate source triangles in CUDA frame cache')
         self.frame_seconds=time.perf_counter()-t;self.pack_seconds=0.;self.fallback_seconds=0.
         self.pack_count=0;self.pack_gpu_rows=0;self.pack_cpu_rows=0;self.status_counts={}
@@ -64,7 +64,7 @@ class CudaFrameCache:
         if n:
             rc=self.lib.m2g_pack_rows(self.handle,ptr(faces),ptr(m),ptr(c),ptr(rgb),ptr(a),
                   n,float(sigma),float(opacity),ptr(rows),ptr(bary),ptr(boundary),ptr(fr),ptr(status))
-            if rc:raise RuntimeError('CUDA fused pack: '+self.lib.m2g_pack_error().decode())
+            if rc:raise RuntimeError(self.device.upper()+' fused pack: '+self.lib.m2g_pack_error().decode())
         rows=rows.view(DTYPE).reshape(-1);bad=status!=0;good=~bad
         nf=int(fr[good].sum());self.pack_count+=1;self.pack_gpu_rows+=int(good.sum());self.pack_cpu_rows+=int(bad.sum())
         for k,v in zip(*np.unique(status,return_counts=True)):self.status_counts[str(k)]=self.status_counts.get(str(k),0)+int(v)

@@ -17,7 +17,7 @@ def test_version_and_no_global_budget():
 
 
 @pytest.mark.parametrize('kwargs', [
-    {'device': 'cpu'}, {'detail': 0}, {'detail': float('nan')},
+    {'device': 'invalid'}, {'detail': 0}, {'detail': float('nan')},
     {'width': 0}, {'fov': 180},
 ])
 def test_reject_invalid_observation_parameters_before_cuda(kwargs):
@@ -37,11 +37,12 @@ def test_local_cli(monkeypatch, tmp_path, args, detail):
     assert calls == [dict(detail=detail, width=1280, fov=70.0, device='auto')]
 
 
-def test_legacy_cli_unchanged(monkeypatch, tmp_path):
+def test_cpu_cli_uses_current_method(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(cli, 'initialize_mesh2gaussian',
+    monkeypatch.setattr(cli, 'initialize_local_observation',
                         lambda s, o, **kw: calls.append(kw) or {})
     monkeypatch.setattr(sys, 'argv', ['texmesh2gs', 'demo.blend',
                                       '--output-dir', str(tmp_path/'out'), '--device', 'cpu'])
     cli.main()
-    assert calls == [dict(device='cpu')]
+    assert calls == [dict(device='cpu',detail=1.,width=1280,fov=70.)]
+    assert mesh2gaussian.initialize_mesh2gaussian is mesh2gaussian.initialize_local_observation

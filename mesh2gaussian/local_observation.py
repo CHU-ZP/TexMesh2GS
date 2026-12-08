@@ -1,4 +1,4 @@
-"""Camera-free local-observation Mesh2Gaussian; CUDA implementation."""
+"""Camera-free local-observation Mesh2Gaussian; CPU and CUDA implementation."""
 from pathlib import Path
 from contextlib import ExitStack
 from types import SimpleNamespace
@@ -48,7 +48,7 @@ def cpu_cut(p,jm,st,is_texture):
 from .observation_field import ObservationField,estimate
 
 class MipCache:
- def __init__(self):self.key=None;self.rgb=[];self.pairs={}
+ def __init__(self,device="cuda"):self.key=None;self.rgb=[];self.pairs={};self.device=device
  def reset(self,image,rgb):
   k=image.as_pointer()
   if self.key==k:return
@@ -61,7 +61,11 @@ class MipCache:
   return self.rgb[l]
  def pair(self,l):
   if l not in self.pairs:
-   rgb=self.level(l);self.pairs[l]=(LazyCudaPyramid(rgb,3,True),LazyDisplayPyramid(linear_to_srgb(rgb).astype(np.float32),3,True))
+   rgb=self.level(l)
+   if self.device=='cpu':
+    from .local_cpu import LazyCpuPyramid,LazyCpuDisplayPyramid
+    self.pairs[l]=(LazyCpuPyramid(rgb,3,True),LazyCpuDisplayPyramid(linear_to_srgb(rgb).astype(np.float32),3,True))
+   else:self.pairs[l]=(LazyCudaPyramid(rgb,3,True),LazyDisplayPyramid(linear_to_srgb(rgb).astype(np.float32),3,True))
   return self.level(l),*self.pairs[l]
 
 def mip_levels(loc,uv,rho,texture):
@@ -74,7 +78,11 @@ def uv_span(p,maps,sz):
 
 def radius(cov,rho):return (3*SIGMA/np.sqrt(12.))*np.sqrt(np.maximum(0,extent_area(cov)))*rho
 
-def refine(loc,uv,a,mean,cov,base,basis,rho0,vm,projection,display,pyramid,rgb,const,stats):
+def refine(loc,uv,a,mean,cov,base,basis,rho0,vm,projection,display,pyramid,rgb,const,stats,device='cuda'):
+ if device=='cpu':
+  from .local_cpu import cpu_cut_batch
+  split_fn=cpu_cut_batch
+ else:split_fn=cuda_cut
  initial=root_leaves(loc,a,mean,cov);maps=mapping(loc,uv);frontier=[initial];leaves=[];count=0;tex=display is not None;sz=np.array(rgb.shape[:2][::-1]) if tex else None
  while frontier:
   p=frontier.pop()
@@ -93,7 +101,7 @@ def refine(loc,uv,a,mean,cov,base,basis,rho0,vm,projection,display,pyramid,rgb,c
   split=geometry_ex|texture_ex;depth_stop=split&(p['depth']>=MAX_DEPTH);stats['depth_stops']+=int(depth_stop.sum());split&=~depth_stop;done=~split
   if done.any():leaves.append(p[done]);count+=int(done.sum());stats['max_leaf_radius_pixels']=max(stats['max_leaf_radius_pixels'],float(rr[done].max()))
   if not split.any():continue
-  ix=np.flatnonzero(split);is_tex=texture_ex[ix]&~geometry_ex[ix];children,code,guard,dirs=cuda_cut(p[ix],maps[root[ix]],st[ix],is_tex,CUT);ok=code==0
+  ix=np.flatnonzero(split);is_tex=texture_ex[ix]&~geometry_ex[ix];children,code,guard,dirs=split_fn(p[ix],maps[root[ix]],st[ix],is_tex,CUT);ok=code==0
   for j in np.flatnonzero(~ok):
    q=cpu_cut(p[ix[j]],maps[root[ix[j]]],st[ix[j]],is_tex[j]);stats['cpu_cut_fallbacks']+=1
    if q is not None:children[j]=q;ok[j]=True
@@ -105,7 +113,13 @@ def refine(loc,uv,a,mean,cov,base,basis,rho0,vm,projection,display,pyramid,rgb,c
  else:color=np.broadcast_to(const,(len(p),3)).copy()
  return root,m[:,1:3],CudaGeometry._cov(m),color,m[:,0]
 
-def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None):
+def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None,device='cuda'):
+ if device=='cpu':
+  from .local_cpu import CpuFrameCache,cpu_direct_colors
+  frame_cache=CpuFrameCache;direct_colors=cpu_direct_colors;ray_device='cpu'
+ elif device=='cuda':
+  frame_cache=CudaFrameCache;direct_colors=cuda_direct_colors;ray_device='cuda:0'
+ else:raise ValueError('device must be cpu or cuda')
  detail=float(detail)
  if not np.isfinite(detail) or detail<=0:raise ValueError('detail must be positive and finite')
  if not np.isfinite(width) or width<=0 or not np.isfinite(fov) or not 0<fov<180:raise ValueError('width must be positive; horizontal fov must be in (0, 180)')
@@ -114,14 +128,14 @@ def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None):
  output.parent.mkdir(parents=True,exist_ok=True);start=time.perf_counter();before=digest(source)
  stats={k:0 for k in ('waves','texture_queries','cpu_texture_queries','texture_splits','geometry_splits','cpu_cut_fallbacks','numerical_stops','depth_stops','max_leaf_radius_pixels','mip_filtered_roots')};mip_hist={}
  with tempfile.TemporaryDirectory(prefix=f'.{output.name}.local-observation-',dir=output.parent) as tmp:
-  work=Path(tmp);stage=work/'model';stage.mkdir();t0=time.perf_counter();tri,uv,groups,images,geo=extract_geometry(source,stage/'surface_metadata');geometry_hash=digest(stage/'surface_metadata/triangles.npy');cache=CudaFrameCache(tri);extract_seconds=time.perf_counter()-t0
+  work=Path(tmp);stage=work/'model';stage.mkdir();t0=time.perf_counter();tri,uv,groups,images,geo=extract_geometry(source,stage/'surface_metadata');geometry_hash=digest(stage/'surface_metadata/triangles.npy');cache=frame_cache(tri);extract_seconds=time.perf_counter()-t0
   if prepass is None:
-   field,prep=estimate(tri,groups,device='cuda:0');prep['geometry_sha256']=geometry_hash
+   field,prep=estimate(tri,groups,device=ray_device);prep['geometry_sha256']=geometry_hash
   else:
    pref=Path(prepass);prep=json.load(open(pref/'observation_report.json'));assert prep['geometry_sha256']==geometry_hash;loaded=np.load(pref/'observation_field.npz');field={k:loaded[k] for k in loaded.files}
   projection=ObservationField(field['keys'],field['anchors'],field['offsets'],field['anchor_distance'],field['support'],detail=detail,width=width,fov=fov);rho0=projection.focal*detail/field['face_distance'];vm=field['face_object'];assert len(tri)==len(rho0)==len(vm);area_px=.5*cache.frames['area']*rho0**2
   np.savez(stage/'observation_field.npz',**field);(stage/'observation_report.json').write_text(json.dumps(prep,indent=2)+chr(10))
-  tc=TextureCache(load_texture,boundary_level=3,native=True,cuda_pyramid=True);mc=MipCache();paths=[work/f for f in ('rows.bin','faces.bin','bary.bin','boundary.bin')];count=0;area=0.;kept=0;retained_area=0.;t0=time.perf_counter()
+  tc=TextureCache(load_texture,boundary_level=3,native=True,cuda_pyramid=(device=="cuda"));mc=MipCache(device);paths=[work/f for f in ('rows.bin','faces.bin','bary.bin','boundary.bin')];count=0;area=0.;kept=0;retained_area=0.;t0=time.perf_counter()
   keep=face_uniform(np.arange(len(tri),dtype=np.uint64),0)<np.minimum(1.,area_px/FACE_PIXEL_AREA)
   with ExitStack() as es:
    streams=[es.enter_context(p.open('wb',buffering=1024*1024)) for p in paths];pack=PackBuffer(cache,streams,SIGMA,.99,True)
@@ -143,9 +157,9 @@ def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None):
       forced=rr[sub]>RMAX;texture_possible=(rr[sub]>RMIN)&(a[sub]*rho[sub]**2>MIN_PIXEL_AREA)&(np.max(np.ptp(u[sub],axis=1)*np.array(rgb.shape[:2][::-1]),axis=1)>UV_MIN_PIXELS) if im is not None else np.zeros(len(sub),bool)
       split=forced|texture_possible
       if split.any():
-       k=sub[split];root,m,C,col,A=refine(loc[k],u[k],a[k],mean[k],cov[k],base[k],basis[k],rho[k],mask[k],projection,display,pyr,rgb,const,stats);src.append(k[root]);mp.append(m);cp.append(C);colp.append(col);ap.append(A)
+       k=sub[split];root,m,C,col,A=refine(loc[k],u[k],a[k],mean[k],cov[k],base[k],basis[k],rho[k],mask[k],projection,display,pyr,rgb,const,stats,device=device);src.append(k[root]);mp.append(m);cp.append(C);colp.append(col);ap.append(A)
       if (~split).any():
-       k=sub[~split];col0=(cuda_direct_colors(u[k],rgb) if rgb is not None and len(k)>=2048 else _direct_colors(rgb,u[k],const));src.append(k);mp.append(mean[k]);cp.append(cov[k]);colp.append(col0);ap.append(a[k]);stats['max_leaf_radius_pixels']=max(stats['max_leaf_radius_pixels'],float(rr[k].max()))
+       k=sub[~split];col0=(direct_colors(u[k],rgb) if rgb is not None and len(k)>=2048 else _direct_colors(rgb,u[k],const));src.append(k);mp.append(mean[k]);cp.append(cov[k]);colp.append(col0);ap.append(a[k]);stats['max_leaf_radius_pixels']=max(stats['max_leaf_radius_pixels'],float(rr[k].max()))
      src=np.concatenate(src);mp,cp,colp,ap=map(np.concatenate,(mp,cp,colp,ap));order=np.argsort(src,kind='stable');pack.append((lo+ids0[src[order]]).astype(np.int32),mp[order],cp[order],colp[order],ap[order]);count+=len(src)
     if gi%100==0 or gi+1==len(groups):print(mode,f'{last:,}/{len(tri):,} faces; {count:,} points; {stats["geometry_splits"]:,} geometry; {stats["texture_splits"]:,} texture',flush=True)
    pack.flush();assert pack.total==count
@@ -155,6 +169,6 @@ def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None):
    for i in range(0,count,131072):dest[i:i+131072]=arr[i:i+131072]
    dest.flush();del arr
   del ply,face,bary,boundary;h=digest(stage/'model.ply');assert digest(source)==before
-  report=dict(status='complete',method=mode,version=VERSION,device='cuda',source=str(source),source_sha256=before,model_sha256=h,triangles=len(tri),source_geometry=geo,gaussians=count,sampled_faces=kept,surface_area_world_units_squared=area,retained_surface_area_world_units_squared=retained_area,texture_rms=RMS,max_projected_3sigma_radius_pixels=RMAX,min_texture_3sigma_radius_pixels=RMIN,min_texture_projected_area_pixels=MIN_PIXEL_AREA,face_sampling_pixel_area=FACE_PIXEL_AREA,texture_filter='local observation-rate isotropic mipmap',detail=detail,observation_distance_scale=1./detail,reference_width=width,reference_horizontal_fov=fov,reference_focal_pixels=projection.focal,observation_distance_percentiles=prep['area_weighted_distance_percentiles'],camera_input=False,model_point_limit=None,mip_histogram=mip_hist,sigma_factor=SIGMA,opacity=.99,statistics=stats,prepass=prep,timings_seconds=dict(geometry_extract_and_frames=extract_seconds,observation_estimation=prep['seconds'],partition_texture_and_pack=partition_seconds,finalize_and_hash=time.perf_counter()-t0,total=time.perf_counter()-start+(prep['seconds'] if prepass is not None else 0.)),implementation_sha256=digest(Path(__file__)))
+  report=dict(status='complete',method=mode,version=VERSION,device=device,source=str(source),source_sha256=before,model_sha256=h,triangles=len(tri),source_geometry=geo,gaussians=count,sampled_faces=kept,surface_area_world_units_squared=area,retained_surface_area_world_units_squared=retained_area,texture_rms=RMS,max_projected_3sigma_radius_pixels=RMAX,min_texture_3sigma_radius_pixels=RMIN,min_texture_projected_area_pixels=MIN_PIXEL_AREA,face_sampling_pixel_area=FACE_PIXEL_AREA,texture_filter='local observation-rate isotropic mipmap',detail=detail,observation_distance_scale=1./detail,reference_width=width,reference_horizontal_fov=fov,reference_focal_pixels=projection.focal,observation_distance_percentiles=prep['area_weighted_distance_percentiles'],camera_input=False,model_point_limit=None,mip_histogram=mip_hist,sigma_factor=SIGMA,opacity=.99,statistics=stats,prepass=prep,timings_seconds=dict(geometry_extract_and_frames=extract_seconds,observation_estimation=prep['seconds'],partition_texture_and_pack=partition_seconds,finalize_and_hash=time.perf_counter()-t0,total=time.perf_counter()-start+(prep['seconds'] if prepass is not None else 0.)),implementation_sha256=digest(Path(__file__)))
   (stage/'report.json').write_text(json.dumps(report,indent=2)+chr(10));stage.rename(output)
  print(json.dumps(report),flush=True);return report

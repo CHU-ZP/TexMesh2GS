@@ -17,7 +17,7 @@ def library():
     flags=('-std=c++17','-O3','--fmad=false','-arch='+arch,'-Xcompiler=-fPIC','-shared')
     cache=Path(os.environ.get('RUNTIME',Path.home()/'.cache/mesh2gaussian'))/'native_cuda'
     cache.mkdir(parents=True,exist_ok=True)
-    key=hashlib.sha256(_SOURCE.read_bytes()+repr((nvcc,flags)).encode()).hexdigest()[:24]
+    key=hashlib.sha256(_SOURCE.read_bytes()+_SOURCE.with_name("kernel_execution.h").read_bytes()+repr((nvcc,flags)).encode()).hexdigest()[:24]
     so=cache/f'texture_query_cuda-{key}.so'
     with (cache/f'{key}.lock').open('a') as f:
         fcntl.flock(f,fcntl.LOCK_EX)
@@ -36,8 +36,10 @@ def library():
     return l
 
 class CudaPyramid:
+    @staticmethod
+    def _library():return library()
     def __init__(self,pyramid):
-        self.handle=None;self.lib=library();self.scratch_bytes=0
+        self.handle=None;self.lib=self._library();self.scratch_bytes=0
         levels=[np.ascontiguousarray(x,np.float32) for x in pyramid.levels]
         p=(V*len(levels))(*(ptr(x) for x in levels))
         h=np.array([x.shape[0] for x in levels],np.int32);w=np.array([x.shape[1] for x in levels],np.int32)
@@ -45,7 +47,7 @@ class CudaPyramid:
         if not self.handle:raise RuntimeError('CUDA texture pyramid upload: '+self.lib.m2g_query_error().decode())
     @classmethod
     def from_rgb(cls,rgb,boundary_level):
-        self=cls.__new__(cls);self.handle=None;self.lib=library();self.scratch_bytes=0
+        self=cls.__new__(cls);self.handle=None;self.lib=self._library();self.scratch_bytes=0
         rgb=np.ascontiguousarray(rgb,np.float32)
         if rgb.ndim!=3 or rgb.shape[-1]!=3:raise ValueError('Invalid CUDA RGB texture')
         self.handle=self.lib.m2g_query_create_rgb(ptr(rgb),rgb.shape[0],rgb.shape[1],boundary_level,ptr(QUAD_WEIGHT))
