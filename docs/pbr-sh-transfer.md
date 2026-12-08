@@ -6,6 +6,8 @@ TexMesh2GS stores illumination-independent materials and shading normals for eac
 
 The material follows the scalar glTF metallic-roughness profile: linear RGB base color, metalness, roughness and evaluated Mesh corner normals. Base color comes from the original area-integrated color. The normal at each Gaussian is interpolated with the stored source-triangle barycentric coordinates. The normal used for the Gaussian geometry remains unchanged.
 
+If a retained triangle has a zero or nonfinite corner normal, extraction fills that corner with its evaluated polygon normal. If the polygon normal is also invalid, extraction computes an oriented geometric triangle normal in world coordinates. Extraction fails if neither provides a valid direction. The bundle manifest records the repaired triangle-corner count for each affected object. Valid corner normals and the stored Mesh correspondence are preserved.
+
 Let $v$ and $i$ be directions from the surface to the camera and incident light. In a local frame whose third axis is the shading normal, the glTF dielectric/metal mixture is
 
 $$
