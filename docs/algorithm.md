@@ -1,78 +1,70 @@
 # TexMesh2GS algorithm
 
-TexMesh2GS converts textured meshes into Gaussian primitives by adaptively subdividing triangles. Each final region produces one Gaussian. The initializer estimates the typical distance from which a surface is observed using the mesh itself, so it needs neither camera poses nor a global point budget.
+TexMesh2GS converts textured meshes into 3D Gaussians by adaptive triangle subdivision. Each final surface region produces one Gaussian. The method requires neither input cameras nor a global point budget.
 
-Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian/tree/45f867e020de892fc563c42e9169b231bfd43154) and [Mesh2Splat](https://github.com/electronicarts/mesh2splat/tree/4f9e4bf9b47bbdf9aadd93c7d0f374de9f8ef5f0).
+## 1. Local observation distance
 
-## Local observation distance
+Estimate a local support length from each object's bounding box and nearby objects. Sample surface anchors and cast rays in both normal hemispheres to measure free-space intervals. Use the 75th percentile of substantial intervals when at least 40% of ray directions provide them. For open surfaces, use twice the local support length. Bound the estimate using local support and context, then interpolate log distances from the four nearest anchors within the same object to obtain the observation distance $d_0(x)$.
 
-For each mesh object, a local support length is estimated from its bounding box and up to 24 nearby object bounds. The initializer selects 24–192 deterministic, area-weighted surface anchors per object. It casts 30 rays in the two normal hemispheres at each anchor and measures the largest finite interval between intersections, tracing up to six hits per ray.
-
-If at least 40% of directions have substantial intervals, the observation distance is their 75th percentile. Otherwise, it is twice the local support length. Local support and context bound the estimate. The initializer interpolates log distances from the four nearest anchors on the same object to obtain a distance field $d_0(x)$.
-
-With detail parameter $q$, reference width $W=1280$ and horizontal field of view $\theta=70^\circ$, the representative pixel density is
+For detail parameter $q$, reference width $W=1280$ and horizontal field of view $\theta=70^\circ$, define the projected pixel density
 
 $$
-d(x)=d_0(x)/q,\qquad
-f=\frac{W}{2\tan(\theta/2)},\qquad
-\rho(x)=\frac{f}{d(x)}.
+\rho(x)=\frac{qW}{2d_0(x)\tan(\theta/2)}.
 $$
 
-Uniformly rescaling the mesh scales geometric lengths and observation distances by the same factor, preserving projected lengths and approximate projected areas up to numerical differences. The distance field uses the input mesh-object grouping.
+Increasing $q$ increases the sampling resolution. Uniformly scaling the mesh also scales $d_0$, preserving the projected size of surface regions.
 
-## Triangle sampling and adaptive subdivision
+## 2. Adaptive subdivision
 
-A source triangle of area $A$ is retained with probability
+Retain a triangle of area $A$ with probability $p=\min(1,0.5A\rho^2)$ using a deterministic draw. Recursively subdivide each retained triangle using convex polygon moments to compute its area $A_R$, centroid and tangent-plane covariance $C_R$.
 
-$$
-p=\min(1,\,0.5 A\rho^2).
-$$
-
-The factor 0.5 approximates viewing angle. A deterministic draw based on the source triangle index makes sampling independent of chunking. Each retained triangle begins with one convex region.
-
-Let $A_R$, $\mu_R$ and $C_R$ denote its area, centroid and tangent-plane central covariance. The projected three-standard-deviation major-axis radius is $r=3\sigma_{\max}\rho$. A region splits along its major covariance axis if $r>32$ pixels. Child regions re-evaluate their local observation distance at their centroids.
-
-The texture is filtered per source triangle. If $J$ maps tangent-plane coordinates to texture texels, its isotropic mip level is
+Let $\lambda_i$ denote the eigenvalues of $C_R$. The projected Gaussian radius is
 
 $$
-\left\lfloor\log_2(\max(1,\|J\|_2/\rho))\right\rfloor,
+r=3\rho\,(0.65\sqrt{12\lambda_{\max}}).
 $$
 
-clamped to available levels. Mip levels use box averaging in linear RGB.
+For each source triangle, select mip level $\lfloor\log_2(\max(1,\|J\|_2/\rho))\rfloor$, clamped to available levels. Here $J$ maps tangent coordinates to texture texels. The mip pyramid uses box averaging in linear RGB.
 
-Once the geometry constraint is satisfied, texture subdivision is triggered if all of the following hold:
+| Criterion | Subdivision rule |
+| --- | --- |
+| Geometry | $r>32$ px |
+| Texture | $r>4$ px, $A_R\rho^2>4$ px², UV span > 1 mip texel, and display-space texture RMS > $8/255$ |
 
-- $r>4$ pixels;
-- $A_R\rho^2>4$ square pixels;
-- the region's UV span exceeds one texel of the selected mip level;
-- the display-space texture RMS exceeds $8/255$.
+Re-evaluate the local pixel density at each child centroid. Geometry-triggered cuts follow the major covariance axis. Subdivision stops at depth 32.
 
-## Covariance-weighted texture cuts
+## 3. Covariance-weighted texture cuts
 
-Let $u_i$ and $\lambda_i$ be eigenvectors and eigenvalues of $C_R$. The display-space texture structure tensor $S_R$ measures the image-gradient energy in tangent-plane coordinates. For a texture-triggered split, the cut normal is the covariance eigenvector with the largest score
+For a texture-triggered split, compute the texture structure tensor $S_R$ in tangent coordinates. Select the covariance eigenvector $u_i$ with the largest score
 
 $$
 w_i=\lambda_i\max(0,u_i^T S_R u_i).
 $$
 
-The cut passes through the midpoint of the projected interval. If the region's covariance-based aspect ratio exceeds 4, the initializer uses the major covariance axis. A candidate minor-axis cut is replaced by the major-axis cut if either child would have an aspect ratio above 4 or less than 5% of the parent area.
+Place the cut through the midpoint of the projected interval, perpendicular to the selected eigenvector. Use the major covariance axis when the parent aspect ratio exceeds 4. Replace a minor-axis cut if either child exceeds aspect ratio 4 or has less than 5% of the parent area. Texture statistics come from a mip pyramid integrating RGB, color variance and gradients over UV regions.
 
-The texture sum pyramid stores RGB, squared RGB norm and gradient structure statistics. Queries use clipped UV regions, repeat wrapping, level-zero texel-area integration and fixed coarser-level subrow quadrature. Final Gaussian colors use seven-point quadrature on the selected mip level.
+## 4. Gaussian fitting
 
-## Gaussian fitting
+Fit one Gaussian to each retained leaf region.
 
-The Gaussian position is the world-space centroid. The tangent covariance eigenvectors and source normal form its rotation frame. The tangent scales are
+- **Position:** world-space centroid.
+- **Rotation:** tangent covariance eigenvectors and the source normal.
+- **Scale:** tangent standard deviations $\sigma_i=0.65\sqrt{12\lambda_i}$, with normal scale $10^{-7}\sigma_{\min}$ (2% of the minor scale for nearly degenerate regions).
+- **Opacity:** 0.99.
+- **Color:** area-averaged, filtered linear RGB, converted to sRGB for SH0 encoding.
+
+Save the Gaussian PLY and source-triangle correspondence, including barycentric coordinates, evaluated triangle geometry and UVs.
+
+## 5. PBR-to-SH relighting
+
+The PBR extension stores linear base color $c$, metallic $m$, roughness and shading normal independently of illumination. A shared lookup table contains four GGX BRDF transfer matrices $T_1,\ldots,T_4$ indexed by roughness. For each color channel, compute outgoing SH coefficients $s$ from incident SH coefficients $a$:
 
 $$
-\sigma_i=0.65\sqrt{12}\sqrt{\lambda_i}.
+s=D(R)\big[(1-m)cT_1+(1-m)T_2+mT_3+mcT_4\big]D(R)^T a,
 $$
 
-The 0.65 factor is inspired by the raster-space scale in Mesh2Splat. The normal scale is $10^{-7}$ times the smaller tangent scale. If that tangent scale lies below $10^{-6}$ world units or below $10^{-4}$ times the major scale, the normal scale is 2% of the minor scale. Opacity is fixed at 0.99. Mean linear RGB is converted to sRGB and encoded in the SH0 coefficients.
+where $D(R)$ rotates the local SH basis to the world frame. The ceiling-light example computes local incident SH3 from area-light solid angles and Mesh shadow rays. Updating the incident light field recomputes Gaussian appearance in scene-linear RGB. See [PBR-to-SH transfer](pbr-sh-transfer.md) for the material model, file format and relighting commands.
 
-The output retains the source triangle index and two barycentric coordinates per Gaussian, together with evaluated source geometry, UVs and original loop-triangle indices. There is no global Gaussian count cap.
+## Implementation
 
-## CPU and CUDA backends
-
-Both backends use the same local-observation algorithm and parameters. Warp executes BVH ray queries on the selected device. The C++17 CPU and CUDA libraries share per-index kernels for polygon cuts, texture pyramids, texture integration and Gaussian packing; the CPU executes batches in parallel using OpenMP when available. The CPU uses up to eight worker threads by default; set `MESH2GS_CPU_THREADS` to change the count. The CUDA backend keeps the active region frontier and per-triangle data in device memory. Each wave evaluates the same four-nearest-anchor distance interpolation, projected geometry limits and UV span before querying texture statistics and applying the shared covariance-weighted cut. Only compact final leaf parameters and exceptional subtrees are transferred to the host, apart from bounded frontier spill. Near-threshold decisions and ambiguous neighbours use the original reference operations, including the original LAPACK eigenvector selection for exceptional cuts. The image/mip cache retains bounded reusable texture data; a separate color-only pyramid avoids computing statistics that final color sampling does not use. Floating-point differences in ray intersections can change individual distance estimates or split decisions.
-
-The fixed settings are in [the configuration](../configs/texmesh2gs_local_observation_v1.json).
+CPU and CUDA share the same subdivision and fitting rules. The CUDA backend keeps active regions, observation-distance interpolation and texture queries in device memory. The complete parameters are in [the configuration](../configs/texmesh2gs_local_observation_v1.json).
