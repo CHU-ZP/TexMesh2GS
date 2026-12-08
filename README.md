@@ -1,8 +1,8 @@
 # TexMesh2GS
 
-TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It estimates local observation distances from mesh geometry and free space, then adaptively subdivides triangles using projected pixel size and covariance-weighted texture variation. No camera poses or global point budget are required.
+TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It adapts surface sampling to local viewing distance and texture detail, without input cameras or a global point budget.
 
-TexMesh2GS also provides [PBR-to-SH relighting](docs/pbr-sh-transfer.md). It stores illumination-independent PBR material parameters and uses reusable spherical harmonic transfer matrices to recompute view-dependent Gaussian appearance when lighting changes.
+[PBR-to-SH relighting](docs/pbr-sh-transfer.md) converts PBR materials and incident lighting into view-dependent Gaussian colors using shared spherical harmonic transfer matrices.
 
 Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2Splat](https://github.com/electronicarts/mesh2splat).
 
@@ -39,9 +39,9 @@ texmesh2gs scene.blend --output-dir output --detail 1 --device auto
 
 Install from [PyPI](https://pypi.org/project/mesh2gs/) or use `python -m pip install .` from a source checkout. For CUDA-accelerated PBR relighting, install `mesh2gs[pbr-cuda]`.
 
-Use `--device cpu` or `--device cuda` to select a backend. Both use the same algorithm.
+Select a backend with `--device auto|cpu|cuda`.
 
-Use `--detail 0.5` for twice the estimated observation distance or `--detail 2` for half the distance. Larger values preserve finer detail. The equivalent option is `--distance-scale`.
+Increase `--detail` (also available as `--distance-scale`) to preserve finer detail: `2` halves the estimated viewing distance, and `0.5` doubles it.
 
 The command writes `model.ply` and source-triangle correspondence data. See the [algorithm](docs/algorithm.md).
 
