@@ -1,6 +1,6 @@
 # TexMesh2GS
 
-TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It adapts surface sampling to local viewing distance and texture detail, without input cameras or a global point budget.
+TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It adapts surface sampling to local viewing distance and texture detail.
 
 [PBR-to-SH relighting](docs/pbr-sh-transfer.md) converts PBR materials and incident lighting into view-dependent Gaussian colors using shared spherical harmonic transfer matrices.
 
