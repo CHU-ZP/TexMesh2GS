@@ -33,7 +33,7 @@ def extract_geometry(source, directory):
     np.save(directory/'uv.npy', uv)
     np.save(directory/'loop_triangle.npy', np.concatenate(loop_chunks))
     np.save(directory/'chart.npy', np.repeat(np.arange(len(groups), dtype=np.int32), [len(c) for c in chunks]))
-    (directory/'groups.json').write_text(json.dumps(groups, ensure_ascii=False, indent=1)+'\n')
+    (directory/'groups.json').write_text(json.dumps(groups, ensure_ascii=False, indent=1)+'\n', encoding='utf-8')
     return triangles, uv, groups, images, dict(source_bounds=bounds, mesh_objects=len(objects),
         triangles=sum(o['triangles'] for o in objects), retained_triangles=len(triangles),
         skipped_degenerate_faces=skipped, groups=len(groups))

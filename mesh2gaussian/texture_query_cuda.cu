@@ -271,8 +271,8 @@ M2G_KERNEL void query_kernel(M2G_INDEX_ARG(i) const Leaf* leaves,const double* m
 }
 }
 #ifndef M2G_CPU
-extern "C" const char* m2g_query_error(){return last_error.c_str();}
-extern "C" void* m2g_query_create(const float* const* levels,const int* heights,const int* widths,int n,int boundary,const double* weights){
+M2G_API const char* m2g_query_error(){return last_error.c_str();}
+M2G_API void* m2g_query_create(const float* const* levels,const int* heights,const int* widths,int n,int boundary,const double* weights){
  try{
   if(n<=0||n>31)throw std::runtime_error("Invalid pyramid level count");
   std::unique_ptr<Pyramid> p(new Pyramid);p->n=n;p->h=heights[0];p->w=widths[0];p->boundary=boundary;
@@ -288,7 +288,7 @@ extern "C" void* m2g_query_create(const float* const* levels,const int* heights,
   p->levels.put(desc.data(),n);p->weights.put(weights,7);ck(cudaDeviceSynchronize());return p.release();
  }catch(const std::exception& e){last_error=e.what();return nullptr;}
 }
-extern "C" void* m2g_query_create_rgb(const float* rgb,int h,int w,int boundary,const double* weights){
+M2G_API void* m2g_query_create_rgb(const float* rgb,int h,int w,int boundary,const double* weights){
  try{
   if(h<1||w<1||int64_t(h)*w>std::numeric_limits<int>::max()/NC)throw std::runtime_error("Invalid CUDA image shape");
   std::unique_ptr<Pyramid> p(new Pyramid);p->h=h;p->w=w;p->boundary=boundary;
@@ -314,7 +314,7 @@ extern "C" void* m2g_query_create_rgb(const float* rgb,int h,int w,int boundary,
  }catch(const std::exception& e){last_error=e.what();return nullptr;}
 }
 // A leaf-color pyramid needs only the original RGB values at level zero.
-extern "C" void* m2g_query_create_color_rgb(const float* rgb,int h,int w,const double* weights){
+M2G_API void* m2g_query_create_color_rgb(const float* rgb,int h,int w,const double* weights){
  try{
   if(h<1||w<1||int64_t(h)*w>std::numeric_limits<int>::max()/NC)throw std::runtime_error("Invalid CUDA RGB shape");
   auto p=std::make_unique<Pyramid>();p->h=h;p->w=w;p->boundary=0;p->n=1;
@@ -325,7 +325,7 @@ extern "C" void* m2g_query_create_color_rgb(const float* rgb,int h,int w,const d
   p->values.push_back(std::move(v));ck(cudaDeviceSynchronize());return p.release();
  }catch(const std::exception& e){last_error=e.what();return nullptr;}
 }
-extern "C" int m2g_query_copy_level(void* ptr,int level,float* out,size_t count){
+M2G_API int m2g_query_copy_level(void* ptr,int level,float* out,size_t count){
  try{
   Pyramid* p=(Pyramid*)ptr;if(!p||level<0||level>=p->n)throw std::runtime_error("Invalid CUDA pyramid copy");
   int h=p->h,w=p->w;for(int i=0;i<level;++i){h=(h+1)/2;w=(w+1)/2;}
@@ -333,8 +333,8 @@ extern "C" int m2g_query_copy_level(void* ptr,int level,float* out,size_t count)
   p->values[level]->get(out,count);return 0;
  }catch(const std::exception& e){last_error=e.what();return -1;}
 }
-extern "C" void m2g_query_destroy(void* p){delete (Pyramid*)p;}
-extern "C" int m2g_query_batch(void* ptr,const void* leaves,const double* maps,int count,double* out,int* modes){
+M2G_API void m2g_query_destroy(void* p){delete (Pyramid*)p;}
+M2G_API int m2g_query_batch(void* ptr,const void* leaves,const double* maps,int count,double* out,int* modes){
  try{
   if(count<=0)return 0;
   Pyramid* p=(Pyramid*)ptr;if(!p)throw std::runtime_error("Null pyramid");
@@ -359,8 +359,8 @@ void append_cpu_level(Pyramid& p,int h,int w,std::vector<float>&& val) {
  p.levels.push_back({v,pref,h,w});
 }
 }
-extern "C" const char* m2g_query_error(){return last_error.c_str();}
-extern "C" void* m2g_query_create(const float* const* levels,const int* heights,const int* widths,int n,int boundary,const double* weights){
+M2G_API const char* m2g_query_error(){return last_error.c_str();}
+M2G_API void* m2g_query_create(const float* const* levels,const int* heights,const int* widths,int n,int boundary,const double* weights){
  try {
   if(n<=0||n>31)throw std::runtime_error("Invalid pyramid level count");
   auto p=std::make_unique<Pyramid>();p->h=heights[0];p->w=widths[0];p->boundary=boundary;
@@ -370,7 +370,7 @@ extern "C" void* m2g_query_create(const float* const* levels,const int* heights,
   p->n=n;return p.release();
  }catch(const std::exception& e){last_error=e.what();return nullptr;}
 }
-extern "C" void* m2g_query_create_rgb(const float* rgb,int h,int w,int boundary,const double* weights){
+M2G_API void* m2g_query_create_rgb(const float* rgb,int h,int w,int boundary,const double* weights){
  try {
   if(h<1||w<1||int64_t(h)*w>std::numeric_limits<int>::max()/NC)throw std::runtime_error("Invalid CPU image shape");
   auto p=std::make_unique<Pyramid>();p->h=h;p->w=w;p->boundary=boundary;std::copy(weights,weights+7,p->weights);
@@ -385,14 +385,14 @@ extern "C" void* m2g_query_create_rgb(const float* rgb,int h,int w,int boundary,
   p->n=int(p->levels.size());return p.release();
  }catch(const std::exception& e){last_error=e.what();return nullptr;}
 }
-extern "C" int m2g_query_copy_level(void* ptr,int level,float* out,size_t count){
+M2G_API int m2g_query_copy_level(void* ptr,int level,float* out,size_t count){
  try {
   auto p=(Pyramid*)ptr;if(!p||level<0||level>=p->n||count!=p->values[level].size())throw std::runtime_error("Invalid CPU pyramid copy");
   std::copy(p->values[level].begin(),p->values[level].end(),out);return 0;
  }catch(const std::exception& e){last_error=e.what();return -1;}
 }
-extern "C" void m2g_query_destroy(void* p){delete (Pyramid*)p;}
-extern "C" int m2g_query_batch(void* ptr,const void* leaves,const double* maps,int count,double* out,int* modes){
+M2G_API void m2g_query_destroy(void* p){delete (Pyramid*)p;}
+M2G_API int m2g_query_batch(void* ptr,const void* leaves,const double* maps,int count,double* out,int* modes){
  try {
   auto p=(Pyramid*)ptr;if(!p)throw std::runtime_error("Null CPU pyramid");
   m2g_cpu_query_rows(count,[&](int i){query_kernel(i,(const Leaf*)leaves,maps,count,p->levels.data(),p->n,p->w,p->h,p->boundary,p->weights,out,modes);});
@@ -428,7 +428,7 @@ M2G_KERNEL void resident_color(M2G_INDEX_ARG(i) const Leaf* leaves,const double*
 }
 }
 #ifndef M2G_CPU
-extern "C" int m2g_query_colors(void* ptr,const void* leaves,const double* maps,int count,double* out){
+M2G_API int m2g_query_colors(void* ptr,const void* leaves,const double* maps,int count,double* out){
  try{
   if(count<=0)return 0;
   Pyramid* p=(Pyramid*)ptr;if(!p)throw std::runtime_error("Null pyramid");
@@ -439,7 +439,7 @@ extern "C" int m2g_query_colors(void* ptr,const void* leaves,const double* maps,
  }catch(const std::exception& e){last_error=e.what();return -1;}
 }
 #else
-extern "C" int m2g_query_colors(void* ptr,const void* leaves,const double* maps,int count,double* out){
+M2G_API int m2g_query_colors(void* ptr,const void* leaves,const double* maps,int count,double* out){
  try {
   auto p=(Pyramid*)ptr;if(!p)throw std::runtime_error("Null CPU pyramid");
   m2g_cpu_rows(count,[&](int i){resident_color(i,(const Leaf*)leaves,maps,count,p->levels.data(),p->weights,out);});
@@ -467,7 +467,7 @@ __global__ void resident_direct_kernel(const double* uv,int n,const Level* level
  for(int k=0;k<3;++k)out[size_t(i)*3+k]=sums[k];
 }
 }
-extern "C" int m2g_query_direct_colors(void* ptr,const double* uv,int n,double* out){
+M2G_API int m2g_query_direct_colors(void* ptr,const double* uv,int n,double* out){
  try{
   if(n<=0)return 0;
   auto p=static_cast<Pyramid*>(ptr);if(!p)throw std::runtime_error("Null RGB pyramid");

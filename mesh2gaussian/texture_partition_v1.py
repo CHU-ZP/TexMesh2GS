@@ -44,7 +44,7 @@ def probe_cuda():
     if shutil.which(os.environ.get('NVCC','nvcc')) is None:
         return False,'CUDA compiler nvcc is unavailable',0,None
     try:
-        driver=ct.CDLL('libcuda.so.1')
+        driver = ct.WinDLL("nvcuda.dll", winmode=0x800) if os.name == "nt" else ct.CDLL("libcuda.so.1")
         driver.cuInit.argtypes=[ct.c_uint];driver.cuInit.restype=ct.c_int
         driver.cuDeviceGetCount.argtypes=[ct.POINTER(ct.c_int)];driver.cuDeviceGetCount.restype=ct.c_int
         driver.cuDeviceGet.argtypes=[ct.POINTER(ct.c_int),ct.c_int];driver.cuDeviceGet.restype=ct.c_int

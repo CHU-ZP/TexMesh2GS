@@ -130,7 +130,7 @@ template<class T>void grow(Dev<T>& b,size_t n){
  if(n>b.cap){size_t cap=256;while(cap<n)cap*=2;b.reserve(cap);}
 }
 }
-extern "C" int m2g_resident_refine(void* display,void* linear,const void* input,int n,
+M2G_API int m2g_resident_refine(void* display,void* linear,const void* input,int n,
  const double* roots,const double* anchors,int anchor_count,const double* settings,const int* ints,
  const double* constant,int max_wave,void** good,int64_t* ngood,void** bad,int64_t* nbad,
  int64_t* stats,double* max_radius){
@@ -187,5 +187,5 @@ extern "C" int m2g_resident_refine(void* display,void* linear,const void* input,
   *ngood=finished.size();*nbad=exceptions.size();return 0;
  }catch(const std::exception& e){std::free(*good);std::free(*bad);*good=nullptr;*bad=nullptr;last_error=e.what();return -1;}
 }
-extern "C" void m2g_resident_free(void* p){std::free(p);}
+M2G_API void m2g_resident_free(void* p){std::free(p);}
 #endif

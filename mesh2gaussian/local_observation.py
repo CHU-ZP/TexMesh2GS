@@ -221,7 +221,7 @@ def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None,device='c
    arr=np.memmap(p,dtype=dtype,mode='r',shape=sh)
    for i in range(0,count,131072):dest[i:i+131072]=arr[i:i+131072]
    dest.flush();del arr
-  del ply,face,bary,boundary;h=digest(stage/'model.ply');assert digest(source)==before
+  del dest,ply,face,bary,boundary;h=digest(stage/'model.ply');assert digest(source)==before
   report=dict(status='complete',method=mode,version=VERSION,device=device,source=str(source),source_sha256=before,model_sha256=h,triangles=len(tri),source_geometry=geo,gaussians=count,sampled_faces=kept,surface_area_world_units_squared=area,retained_surface_area_world_units_squared=retained_area,texture_rms=RMS,max_projected_3sigma_radius_pixels=RMAX,min_texture_3sigma_radius_pixels=RMIN,min_texture_projected_area_pixels=MIN_PIXEL_AREA,face_sampling_pixel_area=FACE_PIXEL_AREA,texture_filter='local observation-rate isotropic mipmap',detail=detail,observation_distance_scale=1./detail,reference_width=width,reference_horizontal_fov=fov,reference_focal_pixels=projection.focal,observation_distance_percentiles=prep['area_weighted_distance_percentiles'],camera_input=False,model_point_limit=None,mip_histogram=mip_hist,sigma_factor=SIGMA,opacity=.99,statistics=stats,prepass=prep,timings_seconds=dict(geometry_extract_and_frames=extract_seconds,observation_estimation=prep['seconds'],partition_texture_and_pack=partition_seconds,finalize_and_hash=time.perf_counter()-t0,total=time.perf_counter()-start+(prep['seconds'] if prepass is not None else 0.)),implementation_sha256=digest(Path(__file__)))
   (stage/'report.json').write_text(json.dumps(report,indent=2)+chr(10));stage.rename(output)
  print(json.dumps(report),flush=True);return report

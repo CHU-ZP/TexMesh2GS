@@ -1,16 +1,15 @@
 """Experimental batched CUDA geometry frontiers and certified leaf quadrature."""
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 from types import SimpleNamespace
 import ctypes as ct
-import fcntl,hashlib,os,subprocess,tempfile,time
+import time
+from .native_build import library_path
 import numpy as np
 
 from .texture_partition import triangle_frames,uv_mapping,decode_statistics,extent_area
 from .texture_pyramid import QUAD_WEIGHT,polygon_area
 
-_SOURCE=Path(__file__).with_name('texture_partition_cuda.cu')
 LEAF_DTYPE=np.dtype([('root','i4'),('n','i4'),('depth','i4'),('pad','i4'),('key','u8'),
                      ('polygon','f8',(16,2)),('moment','f8',(6,))],align=True)
 assert LEAF_DTYPE.itemsize==328
@@ -19,20 +18,7 @@ D=ct.c_double
 I=ct.c_int
 @lru_cache(maxsize=1)
 def library():
-    nvcc=os.environ.get('NVCC','nvcc')
-    arch=os.environ.get('MESH2GS_CUDA_ARCH','sm_80')
-    flags=('-std=c++17','-O3','--fmad=false','-arch='+arch,'-Xcompiler=-fPIC','-shared')
-    cache=Path(os.environ.get('RUNTIME',Path.home()/'.cache/mesh2gaussian'))/'native_cuda'
-    cache.mkdir(parents=True,exist_ok=True)
-    key=hashlib.sha256(_SOURCE.read_bytes()+b"".join(_SOURCE.with_name(h).read_bytes() for h in ("kernel_execution.h", "partition_geometry.h", "partition_cut.h", "resident_refine.h"))+repr((nvcc,flags)).encode()).hexdigest()[:24]
-    so=cache/f'texture_partition_cuda-{key}.so'
-    with (cache/f'{key}.lock').open('a') as f:
-        fcntl.flock(f,fcntl.LOCK_EX)
-        if not so.exists():
-            with tempfile.TemporaryDirectory(dir=cache) as work:
-                tmp=Path(work)/'cuda.so';subprocess.run([nvcc,*flags,str(_SOURCE),'-o',str(tmp)],check=True)
-                tmp.replace(so)
-    l=ct.CDLL(str(so))
+    l=ct.CDLL(str(library_path("geometry", "cuda")))
     l.m2g_cuda_error.restype=ct.c_char_p
     l.m2g_cuda_free.argtypes=[V]
     l.m2g_cuda_free.restype=None

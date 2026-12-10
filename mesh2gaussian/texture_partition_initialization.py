@@ -503,7 +503,7 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
             for i in range(0,count,CHUNK):
                 dest[i:i+CHUNK]=data[i:i+CHUNK]
             dest.flush();del data
-        del ply,faces,bary,boundary
+        del dest,ply,faces,bary,boundary
         model_hash=digest(stage/'model.ply')
         if digest(source)!=source_hash:raise ValueError('Source changed during initialization')
         pack_s=time.perf_counter()-tick
@@ -600,6 +600,6 @@ def initialize_texture_partition(source,output_dir,*,split_threshold=DEFAULT_SPL
                      surface_metadata={'directory':'surface_metadata'},
                      area_sampling_report='area_sampling_report.json',training=False)
         for name,data in [('area_sampling_report.json',report),('initialization_report.json',initial),('texture_partition_report.json',report)]:
-            (stage/name).write_text(json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False)+'\n')
+            (stage/name).write_text(json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False)+'\n', encoding='utf-8')
         stage.rename(output)
     return report

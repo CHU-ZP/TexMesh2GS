@@ -72,7 +72,7 @@ def sage_materials(path):
                 raise ValueError("Expected one layout JSON in SAGE ZIP")
             data = json.loads(z.read(names[0]))
     else:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
     objects = [o for room in data["rooms"] for o in room["objects"]]
     used = {o["id"] for o in objects}
     seen = Counter()
@@ -226,7 +226,7 @@ def attach(initialization, output, table_path, *, source=None, sage_layout=None,
         raise FileExistsError(output)
     if chunk <= 0:
         raise ValueError("chunk must be positive")
-    report = json.loads((init/"report.json").read_text())
+    report = json.loads((init/"report.json").read_text(encoding="utf-8"))
     source = Path(source or report["source"]).resolve(strict=True)
     if digest(source) != report["source_sha256"]:
         raise ValueError("Source Mesh SHA256 differs from initialization")
@@ -235,7 +235,7 @@ def attach(initialization, output, table_path, *, source=None, sage_layout=None,
         raise ValueError("Initialization model SHA256 differs from report")
     rows = _load_sh0(geometry)
     md = init/"surface_metadata"
-    groups = json.loads((md/"groups.json").read_text())
+    groups = json.loads((md/"groups.json").read_text(encoding="utf-8"))
     faces = np.load(md/"face.npy", mmap_mode="r", allow_pickle=False)
     bary = np.load(md/"barycentric.npy", mmap_mode="r", allow_pickle=False)
     chart = np.load(md/"chart.npy", mmap_mode="r", allow_pickle=False)
@@ -294,10 +294,10 @@ def attach(initialization, output, table_path, *, source=None, sage_layout=None,
             ranges["roughness_max"] = max(ranges["roughness_max"], float(r.max()))
         payload.flush()
         del payload
-        (stage/"material_groups.json").write_text(json.dumps(params, indent=2, ensure_ascii=False)+"\n")
+        (stage/"material_groups.json").write_text(json.dumps(params, indent=2, ensure_ascii=False)+"\n", encoding="utf-8")
         # Retain the exact original face, UV, barycentric and geometry records.
         shutil.copytree(md, stage/"surface_metadata")
-        files = {str(p.relative_to(stage)): digest(p) for p in sorted(stage.rglob("*")) if p.is_file()}
+        files = {p.relative_to(stage).as_posix(): digest(p) for p in sorted(stage.rglob("*")) if p.is_file()}
         if files["base_model.ply"] != report["model_sha256"] or digest(source) != report["source_sha256"]:
             raise ValueError("Source changed during PBR extraction")
         manifest = dict(schema=BUNDLE_SCHEMA, source=str(source), source_sha256=report["source_sha256"],
@@ -314,7 +314,7 @@ def attach(initialization, output, table_path, *, source=None, sage_layout=None,
                         normal_repairs=normal_repairs,
                         transfer_storage="canonical-normal four-basis LUT + per-Gaussian material/normal",
                         files_sha256=files, seconds=time.perf_counter()-tick)
-        (stage/"manifest.json").write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+"\n")
+        (stage/"manifest.json").write_text(json.dumps(manifest,indent=2,ensure_ascii=False)+"\n", encoding="utf-8")
         stage.rename(output)
     return manifest
 
@@ -328,7 +328,7 @@ def relight(bundle, light_path, output, *, device="cpu", chunk=8192, verify=True
         raise FileExistsError(output)
     if chunk <= 0:
         raise ValueError("chunk must be positive")
-    info = json.loads((bundle/"manifest.json").read_text())
+    info = json.loads((bundle/"manifest.json").read_text(encoding="utf-8"))
     if info["schema"] != BUNDLE_SCHEMA:
         raise ValueError("Unsupported PBR bundle")
     if verify:

@@ -146,8 +146,8 @@ M2G_KERNEL void pack_kernel(M2G_INDEX_ARG(i) const double* tri,const Frame* fram
 }
 }
 #ifndef M2G_CPU
-extern "C" const char* m2g_pack_error(){return last_error.c_str();}
-extern "C" void* m2g_frame_create(const double* triangles,int n,void* host_frames,int* host_status){
+M2G_API const char* m2g_pack_error(){return last_error.c_str();}
+M2G_API void* m2g_frame_create(const double* triangles,int n,void* host_frames,int* host_status){
  try{
   if(n<1)throw std::runtime_error("No triangles");
   auto f=std::make_unique<Frames>();f->n=n;f->triangles.put(triangles,size_t(n)*9);f->data.reserve(n);
@@ -156,8 +156,8 @@ extern "C" void* m2g_frame_create(const double* triangles,int n,void* host_frame
   f->data.get((Frame*)host_frames,n);status.get(host_status,n);return f.release();
  }catch(const std::exception& e){last_error=e.what();return nullptr;}
 }
-extern "C" void m2g_frame_destroy(void* ptr){delete (Frames*)ptr;}
-extern "C" int m2g_pack_rows(void* ptr,const int* faces,const double* center,const double* cov,const double* colors,const double* areas,
+M2G_API void m2g_frame_destroy(void* ptr){delete (Frames*)ptr;}
+M2G_API int m2g_pack_rows(void* ptr,const int* faces,const double* center,const double* cov,const double* colors,const double* areas,
  int count,double sigma,double opacity,float* rows,double* bary,uint8_t* boundary,uint8_t* frozen,int* status){
  try{
   if(count<=0)return 0;
@@ -171,8 +171,8 @@ extern "C" int m2g_pack_rows(void* ptr,const int* faces,const double* center,con
 }
 #else
 
-extern "C" const char* m2g_pack_error(){return last_error.c_str();}
-extern "C" void* m2g_frame_create(const double* triangles,int n,void* host_frames,int* host_status){
+M2G_API const char* m2g_pack_error(){return last_error.c_str();}
+M2G_API void* m2g_frame_create(const double* triangles,int n,void* host_frames,int* host_status){
  try {
   if(n<1)throw std::runtime_error("No triangles");
   auto f=std::make_unique<Frames>();f->n=n;
@@ -182,8 +182,8 @@ extern "C" void* m2g_frame_create(const double* triangles,int n,void* host_frame
   return f.release();
  }catch(const std::exception& e){last_error=e.what();return nullptr;}
 }
-extern "C" void m2g_frame_destroy(void* ptr){delete (Frames*)ptr;}
-extern "C" int m2g_pack_rows(void* ptr,const int* faces,const double* center,const double* cov,const double* colors,const double* areas,
+M2G_API void m2g_frame_destroy(void* ptr){delete (Frames*)ptr;}
+M2G_API int m2g_pack_rows(void* ptr,const int* faces,const double* center,const double* cov,const double* colors,const double* areas,
  int count,double sigma,double opacity,float* rows,double* bary,uint8_t* boundary,uint8_t* frozen,int* status){
  try {
   auto f=(Frames*)ptr;if(!f)throw std::runtime_error("Null CPU frame cache");

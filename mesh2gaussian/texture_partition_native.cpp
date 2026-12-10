@@ -1,3 +1,4 @@
+#include "native_export.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -42,7 +43,7 @@ static double clipped_area(const Poly& original,double lx,double ly,double hx,do
     return area(b);
 }
 }
-extern "C" int m2g_clip_halfplane(const double* in,int n,const double* dir,double threshold,double* out,int capacity){
+M2G_API int m2g_clip_halfplane(const double* in,int n,const double* dir,double threshold,double* out,int capacity){
     try{
         Poly p,q;read_poly(in,n,p);q.reserve(n+2);
         clip(p,{dir[0],dir[1]},threshold,q);
@@ -51,17 +52,17 @@ extern "C" int m2g_clip_halfplane(const double* in,int n,const double* dir,doubl
         return (int)q.size();
     }catch(...){return -1;}
 }
-extern "C" int m2g_clip_box_areas(const double* in,int n,const double* lows,const double* highs,int count,double* out){
+M2G_API int m2g_clip_box_areas(const double* in,int n,const double* lows,const double* highs,int count,double* out){
     try{
         Poly p,a,b;read_poly(in,n,p);a.reserve(n+4);b.reserve(n+4);
         for(int i=0;i<count;++i)out[i]=clipped_area(p,lows[2*i],lows[2*i+1],highs[2*i],highs[2*i+1],a,b);
         return 0;
     }catch(...){return -1;}
 }
-extern "C" double m2g_polygon_area(const double* in,int n){
+M2G_API double m2g_polygon_area(const double* in,int n){
     try{Poly p;read_poly(in,n,p);return area(p);}catch(...){return -1.;}
 }
-extern "C" int m2g_polygon_moments(const double* in,int n,double* out){
+M2G_API int m2g_polygon_moments(const double* in,int n,double* out){
     try{
         if(n<3)return -1;
         Poly p;read_poly(in,n,p);
@@ -89,7 +90,7 @@ extern "C" int m2g_polygon_moments(const double* in,int n,double* out){
         return 0;
     }catch(...){return -1;}
 }
-extern "C" int m2g_tile_exact(const double* in,int n,const float* const* levels,const int32_t* hs,const int32_t* ws,
+M2G_API int m2g_tile_exact(const double* in,int n,const float* const* levels,const int32_t* hs,const int32_t* ws,
                                int count,int width,int height,double* out){
     try{
         std::fill(out,out+8,0.);

@@ -1,31 +1,18 @@
 """Resident CUDA per-triangle frames and fused SH0/Gaussian row packing."""
 from functools import lru_cache
-from pathlib import Path
 import ctypes as ct
-import fcntl,hashlib,os,subprocess,tempfile,time
+import time
+from .native_build import library_path
 import numpy as np
 from .texture_cuda import ptr
 from .io import DTYPE
-_SOURCE=Path(__file__).with_name('texture_pack_cuda.cu')
 FRAME_DTYPE=np.dtype([('local','f8',(3,2)),('basis','f8',(3,2)),('normal','f8',(3,)),('area','f8'),
                       ('mean','f8',(2,)),('cov','f8',(2,2)),('alt','f8',(3,))],align=True)
 assert FRAME_DTYPE.itemsize==200 and DTYPE.itemsize==17*4
 V=ct.c_void_p;I=ct.c_int;D=ct.c_double
 @lru_cache(maxsize=1)
 def library():
-    nvcc=os.environ.get('NVCC','nvcc');arch=os.environ.get('MESH2GS_CUDA_ARCH','sm_80')
-    flags=('-std=c++17','-O3','--fmad=false','-arch='+arch,'-Xcompiler=-fPIC','-shared')
-    cache=Path(os.environ.get('RUNTIME',Path.home()/'.cache/mesh2gaussian'))/'native_cuda'
-    cache.mkdir(parents=True,exist_ok=True)
-    key=hashlib.sha256(_SOURCE.read_bytes()+_SOURCE.with_name("kernel_execution.h").read_bytes()+repr((nvcc,flags)).encode()).hexdigest()[:24]
-    so=cache/f'texture_pack_cuda-{key}.so'
-    with (cache/f'{key}.lock').open('a') as f:
-        fcntl.flock(f,fcntl.LOCK_EX)
-        if not so.exists():
-            with tempfile.TemporaryDirectory(dir=cache) as work:
-                tmp=Path(work)/'pack.so';subprocess.run([nvcc,*flags,str(_SOURCE),'-o',str(tmp)],check=True)
-                tmp.replace(so)
-    l=ct.CDLL(str(so))
+    l=ct.CDLL(str(library_path("pack", "cuda")))
     l.m2g_pack_error.restype=ct.c_char_p
     l.m2g_frame_create.argtypes=[V,I,V,V];l.m2g_frame_create.restype=V
     l.m2g_frame_destroy.argtypes=[V];l.m2g_frame_destroy.restype=None

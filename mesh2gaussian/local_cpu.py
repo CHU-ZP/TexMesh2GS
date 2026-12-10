@@ -4,14 +4,8 @@ A C++17 compiler builds the same kernels as the CUDA backend without CUDA
 headers or nvcc. OpenMP is optional; no GPU resources are created.
 """
 from functools import lru_cache
-from pathlib import Path
 import ctypes as ct
-import fcntl
-import hashlib
 import os
-import platform
-import subprocess
-import tempfile
 import time
 
 import numpy as np
@@ -20,6 +14,7 @@ from .texture_pyramid import QUAD_WEIGHT
 from .texture_pack_cuda import CudaFrameCache
 from .texture_query_cuda import CudaPyramid, LazyCudaPyramid
 from .local_cuda import LazyDisplayPyramid
+from .native_build import library_path
 
 V, I, D = ct.c_void_p, ct.c_int, ct.c_double
 
@@ -33,34 +28,7 @@ def cpu_threads():
 
 @lru_cache(maxsize=3)
 def _library(kind):
-    sources = {
-        "geometry": "texture_partition_cuda.cu",
-        "query": "texture_query_cuda.cu",
-        "pack": "texture_pack_cuda.cu",
-    }
-    source = Path(__file__).with_name(sources[kind])
-    header = source.with_name("kernel_execution.h")
-    compiler = os.environ.get("CXX", "g++")
-    flags = ("-x", "c++", "-DM2G_CPU", "-std=c++17", "-O3",
-             "-fPIC", "-shared", "-ffp-contract=off")
-    cache = Path(os.environ.get("MESH2GS_NATIVE_CACHE_DIR",
-                 Path(os.environ.get("RUNTIME", Path.home()/".cache/mesh2gaussian"))/"native"))
-    cache.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256(source.read_bytes()+header.read_bytes()+b"".join(source.with_name(h).read_bytes() for h in ("partition_geometry.h","partition_cut.h"))+
-                         repr((compiler, flags, platform.machine())).encode()).hexdigest()[:24]
-    binary = cache/f"local-observation-cpu-{kind}-{key}.so"
-    with (cache/f"{key}.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if not binary.exists():
-            with tempfile.TemporaryDirectory(dir=cache) as folder:
-                out = Path(folder)/"kernel.so"
-                cmd = [compiler, *flags, "-fopenmp", str(source), "-o", str(out)]
-                run = subprocess.run(cmd, text=True, capture_output=True)
-                if run.returncode:
-                    # A serial build also works on compilers without OpenMP.
-                    subprocess.run([compiler, *flags, str(source), "-o", str(out)], check=True)
-                out.replace(binary)
-    lib = ct.CDLL(str(binary))
+    lib = ct.CDLL(str(library_path(kind, "cpu")))
     lib.m2g_set_threads.argtypes = [I]
     lib.m2g_set_threads.restype = None
     lib.m2g_set_threads(cpu_threads())

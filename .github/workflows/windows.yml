@@ -1,0 +1,50 @@
+name: Windows x64
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  cpu:
+    runs-on: windows-2022
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
+      OPENBLAS_NUM_THREADS: 2
+      MESH2GS_CPU_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - name: Build the Windows wheel
+        run: python -m pip wheel --no-deps . -w dist
+      - name: Install wheel and test dependencies
+        run: |
+          $wheel = (Get-Item dist/*-win_amd64.whl).FullName
+          python -m pip install "${wheel}[test]" -c requirements-tested.txt
+      - name: Test the installed CPU wheel without a compiler
+        working-directory: ${{ runner.temp }}
+        env:
+          CXX: missing-test-compiler.exe
+          NVCC: missing-test-nvcc.exe
+        run: |
+          python -c "import mesh2gaussian as m; from mesh2gaussian.native_build import SOURCES,library_path; print(m.__file__); assert all(library_path(k,'cpu').parent.name=='_native' for k in SOURCES)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -q --import-mode=importlib -o pythonpath= "$env:GITHUB_WORKSPACE/tests"
+      - name: Convert a textured scene and relight it
+        working-directory: ${{ runner.temp }}
+        env:
+          CXX: missing-test-compiler.exe
+          NVCC: missing-test-nvcc.exe
+        run: python "$env:GITHUB_WORKSPACE/.github/scripts/wheel_smoke.py"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mesh2gs-windows-x64
+          path: dist/*.whl
+          if-no-files-found: error
+      - name: Enable MSVC for CUDA compilation
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile CUDA kernels and check DLL exports
+        working-directory: ${{ runner.temp }}
+        run: '& "$env:GITHUB_WORKSPACE/.github/scripts/windows-cuda.ps1"'

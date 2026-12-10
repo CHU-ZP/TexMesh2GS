@@ -113,9 +113,9 @@ M2G_KERNEL void direct_color_kernel(M2G_INDEX_ARG(i) const double* uv,int n,cons
 }
 }
 #ifndef M2G_CPU
-extern "C" const char* m2g_cuda_error(){return last_error.c_str();}
-extern "C" void m2g_cuda_free(void* p){std::free(p);}
-extern "C" int m2g_cuda_geometry(const double* roots,const double* limits,const uint8_t* textured,int n,
+M2G_API const char* m2g_cuda_error(){return last_error.c_str();}
+M2G_API void m2g_cuda_free(void* p){std::free(p);}
+M2G_API int m2g_cuda_geometry(const double* roots,const double* limits,const uint8_t* textured,int n,
                      double area_limit,double scene2,double gw,double tw,double threshold,double min_child,
                      void** result,int64_t* out_n,int* out_status,int* out_stats){
     *result=nullptr;*out_n=0;
@@ -145,7 +145,7 @@ extern "C" int m2g_cuda_geometry(const double* roots,const double* limits,const 
         return 0;
     }catch(const std::exception& e){last_error=e.what();return -1;}
 }
-extern "C" int m2g_cuda_colors(const void* leaves,const double* mapping,int n,const float* texture,int h,int w,const double* weights,double* out){
+M2G_API int m2g_cuda_colors(const void* leaves,const double* mapping,int n,const float* texture,int h,int w,const double* weights,double* out){
     try{
         if(n<=0)return 0;
         Dev<Leaf> l;Dev<double> j,wt,c;Dev<float> t;
@@ -155,7 +155,7 @@ extern "C" int m2g_cuda_colors(const void* leaves,const double* mapping,int n,co
     }catch(const std::exception& e){last_error=e.what();return -1;}
 }
 
-extern "C" int m2g_cuda_direct_colors(const double* uv,int n,const float* texture,int h,int w,const double* weights,double* out){
+M2G_API int m2g_cuda_direct_colors(const double* uv,int n,const float* texture,int h,int w,const double* weights,double* out){
  try{
   if(n<=0)return 0;
   Dev<double> d,wt,c;Dev<float> t;
@@ -178,7 +178,7 @@ M2G_KERNEL void local_split_kernel(M2G_INDEX_ARG(i) const Leaf* src,const double
 }
 }
 #ifndef M2G_CPU
-extern "C" int m2g_cuda_local_split(const void* src,const double* mappings,const double* stats,
+M2G_API int m2g_cuda_local_split(const void* src,const double* mappings,const double* stats,
         const uint8_t* is_texture,int n,double min_child,double guard,
         void* dst,int* status,int* guards,int* directions){
     try{
@@ -192,18 +192,18 @@ extern "C" int m2g_cuda_local_split(const void* src,const double* mappings,const
 }
 #else
 
-extern "C" const char* m2g_cuda_error(){return last_error.c_str();}
-extern "C" int m2g_cuda_local_split(const void* src,const double* mappings,const double* stats,
+M2G_API const char* m2g_cuda_error(){return last_error.c_str();}
+M2G_API int m2g_cuda_local_split(const void* src,const double* mappings,const double* stats,
         const uint8_t* is_texture,int n,double min_child,double guard,
         void* dst,int* status,int* guards,int* directions){
     m2g_cpu_rows(n,[&](int i){local_split_kernel(i,(const Leaf*)src,mappings,stats,is_texture,n,min_child,guard,(Leaf*)dst,status,guards,directions);});
     return 0;
 }
-extern "C" int m2g_cuda_direct_colors(const double* uv,int n,const float* texture,int h,int w,const double* weights,double* out){
+M2G_API int m2g_cuda_direct_colors(const double* uv,int n,const float* texture,int h,int w,const double* weights,double* out){
     m2g_cpu_rows(n,[&](int i){direct_color_kernel(i,uv,n,texture,h,w,weights,out);});
     return 0;
 }
-extern "C" int m2g_cuda_colors(const void* leaves,const double* mapping,int n,const float* texture,int h,int w,const double* weights,double* out){
+M2G_API int m2g_cuda_colors(const void* leaves,const double* mapping,int n,const float* texture,int h,int w,const double* weights,double* out){
     m2g_cpu_rows(n,[&](int i){color_kernel(i,(const Leaf*)leaves,mapping,n,texture,h,w,weights,out);});
     return 0;
 }
@@ -213,7 +213,7 @@ extern "C" int m2g_cuda_colors(const void* leaves,const double* mapping,int n,co
 // Batch the existing host reference clip/moment operations. The Python caller
 // supplies the original LAPACK direction and NumPy midpoint, so this has no
 // covariance tie-break or arithmetic policy of its own.
-extern "C" int m2g_reference_cut_batch(const void* input,const double* directions,
+M2G_API int m2g_reference_cut_batch(const void* input,const double* directions,
  const double* mid,int n,void* output,uint8_t* valid){
  const Leaf* in=static_cast<const Leaf*>(input);Leaf* out=static_cast<Leaf*>(output);
  m2g_cpu_rows(n,[&](int i){

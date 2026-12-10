@@ -1,4 +1,5 @@
 #pragma once
+#include "native_export.h"
 // Shared per-index kernels: CUDA launches a grid, the CPU runs the same
 // floating-point operations over a batch of indices.
 #ifdef M2G_CPU
@@ -26,7 +27,7 @@ inline void m2g_cpu_query_rows(int n, Function f) {
     #pragma omp parallel for schedule(dynamic,16) if(n >= 128)
     for (int i=0; i<n; ++i) f(i);
 }
-extern "C" void m2g_set_threads(int n) {
+M2G_API void m2g_set_threads(int n) {
 #ifdef _OPENMP
     omp_set_dynamic(0);
     omp_set_num_threads(n > 0 ? n : 1);

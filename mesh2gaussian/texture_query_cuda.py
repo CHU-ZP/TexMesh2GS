@@ -1,31 +1,18 @@
 """CUDA batched queries for the original texture sum-pyramid semantics."""
 from functools import lru_cache
-from pathlib import Path
 import ctypes as ct
-import fcntl,hashlib,os,subprocess,tempfile,time
+import time
+from .native_build import library_path
 from threading import Lock
 import numpy as np
 from .texture_cuda import LEAF_DTYPE,ptr
 from .texture_pyramid import QUAD_WEIGHT
-_SOURCE=Path(__file__).with_name('texture_query_cuda.cu')
 V=ct.c_void_p
 I=ct.c_int
 
 @lru_cache(maxsize=1)
 def library():
-    nvcc=os.environ.get('NVCC','nvcc');arch=os.environ.get('MESH2GS_CUDA_ARCH','sm_80')
-    flags=('-std=c++17','-O3','--fmad=false','-arch='+arch,'-Xcompiler=-fPIC','-shared')
-    cache=Path(os.environ.get('RUNTIME',Path.home()/'.cache/mesh2gaussian'))/'native_cuda'
-    cache.mkdir(parents=True,exist_ok=True)
-    key=hashlib.sha256(_SOURCE.read_bytes()+b"".join(_SOURCE.with_name(h).read_bytes() for h in ("kernel_execution.h", "partition_geometry.h", "partition_cut.h", "resident_refine.h"))+repr((nvcc,flags)).encode()).hexdigest()[:24]
-    so=cache/f'texture_query_cuda-{key}.so'
-    with (cache/f'{key}.lock').open('a') as f:
-        fcntl.flock(f,fcntl.LOCK_EX)
-        if not so.exists():
-            with tempfile.TemporaryDirectory(dir=cache) as work:
-                tmp=Path(work)/'query.so';subprocess.run([nvcc,*flags,str(_SOURCE),'-o',str(tmp)],check=True)
-                tmp.replace(so)
-    l=ct.CDLL(str(so))
+    l=ct.CDLL(str(library_path("query", "cuda")))
     l.m2g_query_error.restype=ct.c_char_p
     l.m2g_query_create.argtypes=[ct.POINTER(V),V,V,I,I,V];l.m2g_query_create.restype=V
     l.m2g_query_create_rgb.argtypes=[V,I,I,I,V];l.m2g_query_create_rgb.restype=V

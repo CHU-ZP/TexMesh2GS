@@ -1,36 +1,16 @@
 """Lazy compiled CPU kernels for the experimental textured partition initializer."""
 import ctypes as ct
 from functools import lru_cache
-import fcntl
-import hashlib
-import os
-from pathlib import Path
-import platform
-import subprocess
-import tempfile
 import numpy as np
+from .native_build import library_path
 
-_SOURCE=Path(__file__).with_name('texture_partition_native.cpp')
 _DPTR=ct.POINTER(ct.c_double)
 _FPTR=ct.POINTER(ct.c_float)
 _IPTR=ct.POINTER(ct.c_int32)
-_FLAGS=('-std=c++17','-O3','-fPIC','-shared','-ffp-contract=off')
 
 @lru_cache(maxsize=1)
 def library():
-    compiler=os.environ.get('CXX','g++')
-    cache=Path(os.environ.get('MESH2GS_NATIVE_CACHE_DIR',str(Path(os.environ.get('RUNTIME',Path.home()/'.cache/mesh2gaussian'))/'native')))
-    cache.mkdir(parents=True,exist_ok=True)
-    key=hashlib.sha256(_SOURCE.read_bytes()+repr((_FLAGS,compiler,platform.machine())).encode()).hexdigest()[:24]
-    so=cache/f'texture_partition-{key}.so';lock=cache/f'{key}.lock'
-    with lock.open('a') as f:
-        fcntl.flock(f,fcntl.LOCK_EX)
-        if not so.exists():
-            with tempfile.TemporaryDirectory(dir=cache) as work:
-                temp=Path(work)/'native.so'
-                subprocess.run([compiler,*_FLAGS,str(_SOURCE),'-o',str(temp)],check=True)
-                temp.replace(so)
-    l=ct.CDLL(str(so))
+    l=ct.CDLL(str(library_path("exact", "cpu")))
     signatures={
         'm2g_clip_halfplane':[_DPTR,ct.c_int,_DPTR,ct.c_double,_DPTR,ct.c_int],
         'm2g_clip_box_areas':[_DPTR,ct.c_int,_DPTR,_DPTR,ct.c_int,_DPTR],
