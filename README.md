@@ -28,6 +28,14 @@ Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2
   <img src="assets/demos/h3.gif" width="100%" alt="H3, Mesh on the left and relit Gaussian on the right">
 </p>
 
+## Relighting
+
+Both lighting conditions use the same Gaussian geometry and opacity.
+
+<p align="center">
+  <img src="assets/demos/h2_relighting.gif" width="100%" alt="H2 Gaussian scene under bright lighting on the left and night lighting on the right">
+</p>
+
 ## Quick start
 
 Use 64-bit Python 3.13 on Linux or Windows. Install from [PyPI](https://pypi.org/project/mesh2gs/).
