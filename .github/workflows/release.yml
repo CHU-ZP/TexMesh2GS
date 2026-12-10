@@ -32,10 +32,14 @@ jobs:
             | jq -e '.isDraft == false and .isPrerelease == false'
           mkdir dist
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
-            --pattern "mesh2gs-${version}-*.whl" \
+            --pattern "mesh2gs-${version}-py3-none-any.whl" \
+            --pattern "mesh2gs-${version}-cp313-cp313-win_amd64.whl" \
             --pattern "mesh2gs-${version}.tar.gz" \
             --pattern SHA256SUMS
           cd dist
+          test -s "mesh2gs-${version}-py3-none-any.whl"
+          test -s "mesh2gs-${version}-cp313-cp313-win_amd64.whl"
+          test -s "mesh2gs-${version}.tar.gz"
           # Every distribution passed to PyPI must appear in the verified manifest.
           diff <(awk '{print $2}' SHA256SUMS | sed 's/^\*//' | sort) \
                <(find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mesh2gs"
-version = "1.5.0.dev0"
+version = "1.5.0"
 description = "Training-free textured-mesh to 3D Gaussian conversion with PBR-to-SH relighting"
 readme = "docs/package.md"
 license = "GPL-3.0-only"
