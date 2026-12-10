@@ -50,9 +50,9 @@ def _compiler_flags(kind, device):
         return os.environ.get("NVCC", "nvcc"), ["-std=c++17", "-O3", "--fmad=false",
                                                 "-arch=" + arch, host_flag, "-shared"]
     if WINDOWS:
-        flags = ["/nologo", "/std:c++17", "/O2", "/fp:strict", "/EHsc", "/MD", "/LD", "/TP"]
+        flags = ["/nologo", "/std:c++17", "/O2", "/fp:strict", "/EHsc", "/MT", "/LD", "/TP"]
         if kind != "exact":
-            flags.extend(["/DM2G_CPU", "/openmp"])
+            flags.append("/DM2G_CPU")
         return os.environ.get("CXX", "cl"), flags
     flags = ["-std=c++17", "-O3", "-fPIC", "-shared", "-ffp-contract=off"]
     if kind != "exact":
