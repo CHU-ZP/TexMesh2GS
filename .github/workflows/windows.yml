@@ -35,7 +35,12 @@ jobs:
         env:
           CXX: missing-test-compiler.exe
           NVCC: missing-test-nvcc.exe
-        run: python "$env:GITHUB_WORKSPACE/.github/scripts/wheel_smoke.py"
+        run: python "$env:GITHUB_WORKSPACE/.github/scripts/wheel_smoke.py" "$env:RUNNER_TEMP/demo.npz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-demo-regression
+          path: ${{ runner.temp }}/demo.npz
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: mesh2gs-windows-x64

@@ -1,6 +1,6 @@
 """Convert a textured Blender mesh into 3D Gaussians with TexMesh2GS."""
 import argparse
-import json
+from .io import print_json
 import math
 from pathlib import Path
 
@@ -26,7 +26,7 @@ def main():
         p.error('--distance-scale must be positive and finite')
     q = 1/a.distance_scale if a.distance_scale is not None else (1. if a.detail is None else a.detail)
     r = initialize_local_observation(a.scene,a.output_dir,device=a.device,detail=q,width=a.width,fov=a.fov)
-    print(json.dumps(r, indent=2, ensure_ascii=False))
+    print_json(r)
 
 
 local_main = main

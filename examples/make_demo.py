@@ -1,6 +1,7 @@
 """Generate a small, redistributable textured mesh fixture without external assets."""
 import argparse
 from pathlib import Path
+import sys
 import tempfile
 
 import bpy
@@ -50,6 +51,7 @@ def main():
         material.node_tree.links.new(node.outputs["Color"], material.node_tree.nodes.get("Principled BSDF").inputs["Base Color"])
         mesh.materials.append(material)
         bpy.ops.wm.save_as_mainfile(filepath=str(output))
+    sys.stdout.reconfigure(errors="backslashreplace")
     print(output)
 
 

@@ -36,3 +36,9 @@ with tempfile.TemporaryDirectory(prefix="mesh2gs 场景 ") as tmp:
     assert "f_rest_44" in lit.dtype.names
     assert all(np.isfinite(lit[name]).all() for name in lit.dtype.names)
     print(f"Verified {len(lit)} SH3 Gaussians and their source mappings.")
+    if len(sys.argv) > 1:
+        metadata = root / "init/surface_metadata"
+        np.savez_compressed(sys.argv[1], geometry=raw, relit=lit,
+                            face=np.load(metadata/"face.npy"),
+                            barycentric=np.load(metadata/"barycentric.npy"),
+                            boundary=np.load(metadata/"boundary.npy"))

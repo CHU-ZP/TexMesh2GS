@@ -1,5 +1,6 @@
 """SH0 PLY layout and source hashing."""
 import hashlib
+import json
 from pathlib import Path
 import numpy as np
 
@@ -20,3 +21,10 @@ def _write_ply_header(path: Path, count: int) -> np.memmap:
 def digest(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+def print_json(value):
+    """Keep redirected CLI output valid JSON even on a legacy Windows code page."""
+    try:
+        print(json.dumps(value, indent=2, ensure_ascii=False))
+    except UnicodeEncodeError:
+        print(json.dumps(value, indent=2, ensure_ascii=True))

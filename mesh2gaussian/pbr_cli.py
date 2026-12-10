@@ -1,6 +1,6 @@
 """Build reusable PBR transport and relight standard TexMesh2GS Gaussians."""
 import argparse
-import json
+from .io import print_json
 from pathlib import Path
 
 import numpy as np
@@ -66,7 +66,7 @@ def main():
         result = attach(a.output/"initialization",a.output/"pbr",a.table,sage_layout=a.sage_layout)
     else:
         result = relight(a.bundle,a.light,a.output,device=a.device,chunk=a.chunk,local_light=a.local_light)
-    print(json.dumps(result,indent=2,ensure_ascii=False))
+    print_json(result)
 
 
 if __name__ == "__main__":
