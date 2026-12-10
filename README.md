@@ -43,9 +43,9 @@ python -m pip install mesh2gs
 texmesh2gs scene.blend --output-dir output --detail 1 --device auto
 ```
 
-CUDA geometry conversion requires an NVIDIA GPU, its driver and a CUDA Toolkit compatible with the GPU. On Windows, start an x64 Native Tools Command Prompt with `cl` and `nvcc` on PATH to compile the CUDA kernels on first use.
+CUDA geometry conversion requires an NVIDIA GPU, its driver and a CUDA Toolkit compatible with the GPU. On Windows, start an x64 Native Tools Command Prompt with `cl` and `nvcc` on PATH to compile the CUDA kernels on first use. The Windows preview has been tested on an RTX 5090 D v2 with CUDA Toolkit 13.3 and Visual Studio 2022 Build Tools.
 
-Install from [PyPI](https://pypi.org/project/mesh2gs/) or use `python -m pip install .` from a source checkout. For CUDA-accelerated PBR relighting, install `mesh2gs[pbr-cuda]`.
+Use `python -m pip install .` to install from a source checkout. On Linux, the `mesh2gs[pbr-cuda]` extra installs the PyTorch dependency. For PBR relighting on a Windows GPU, install a CUDA build of PyTorch in the same Python environment. [PyTorch installation options](https://pytorch.org/get-started/locally/).
 
 Select a backend with `--device auto|cpu|cuda`.
 
