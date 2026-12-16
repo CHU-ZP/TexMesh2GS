@@ -6,6 +6,15 @@ TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. 
 
 Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2Splat](https://github.com/electronicarts/mesh2splat).
 
+## Blender add-on 1.3.0 and mesh2gs 1.6.0
+
+The [TexMesh2GS add-on](docs/blender-addon.md) uses `mesh2gs` 1.6.0 to convert one mesh, multiple selected meshes, or all visible, render-enabled meshes in the current view layer. Each conversion writes a single Gaussian PLY.
+
+- During per-object conversion, the add-on shows each object's progress and Gaussian count. The object report lists skipped meshes and missing UV maps.
+- Adaptive sampling on CPU and CUDA samples sharp edges more densely. You can increase **Detail** for selected objects during a full-scene export.
+- The add-on processes large scenes in batches and reuses the backend between conversions.
+- The add-on can bake materials with Cycles, export opacity, and include optional Blender World lighting.
+
 ## Rendering comparison
 
 ### Individual objects
@@ -38,7 +47,9 @@ Both lighting conditions use the same Gaussian geometry and opacity.
 
 ## Quick start
 
-Use 64-bit Python 3.13 on Linux or Windows. Install from [PyPI](https://pypi.org/project/mesh2gs/).
+For Blender, follow the [installation guide](docs/blender-addon.md#installation) to build the add-on and install the matching backend from this checkout.
+
+For the standalone CLI, use 64-bit Python 3.13 on Linux or Windows. Install the published version from [PyPI](https://pypi.org/project/mesh2gs/).
 
 ```bash
 python -m pip install mesh2gs

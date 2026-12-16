@@ -218,7 +218,8 @@ def _normal_array(source, metadata, groups, override, *, repairs=None):
     return corner, params
 
 
-def attach(initialization, output, table_path, *, source=None, sage_layout=None, chunk=65536):
+def attach(initialization, output, table_path, *, source=None, sage_layout=None, chunk=65536,
+           progress=None):
     """Attach PBR to an immutable TexMesh2GS initialization."""
     tick = time.perf_counter()
     init, output = Path(initialization).resolve(), Path(output).resolve()
@@ -292,6 +293,8 @@ def attach(initialization, output, table_path, *, source=None, sage_layout=None,
             ranges["metallic_max"] = max(ranges["metallic_max"], float(m.max()))
             ranges["roughness_min"] = min(ranges["roughness_min"], float(r.min()))
             ranges["roughness_max"] = max(ranges["roughness_max"], float(r.max()))
+            if progress:
+                progress(sl.stop, len(rows))
         payload.flush()
         del payload
         (stage/"material_groups.json").write_text(json.dumps(params, indent=2, ensure_ascii=False)+"\n", encoding="utf-8")
@@ -319,7 +322,8 @@ def attach(initialization, output, table_path, *, source=None, sage_layout=None,
     return manifest
 
 
-def relight(bundle, light_path, output, *, device="cpu", chunk=8192, verify=True, local_light=False):
+def relight(bundle, light_path, output, *, device="cpu", chunk=8192, verify=True, local_light=False,
+            progress=None):
     """Recompute standard 3DGS SH fields without accessing Mesh or Blender."""
     tick = time.perf_counter()
     bundle, output = Path(bundle).resolve(), Path(output).resolve()
@@ -379,6 +383,8 @@ def relight(bundle, light_path, output, *, device="cpu", chunk=8192, verify=True
                 for j in range(1,k):
                     block[f"f_rest_{c*(k-1)+j-1}"] = coeff[:,j,c]
             out[sl] = block
+            if progress:
+                progress(sl.stop, len(rows))
         out.flush()
         del out
         report = dict(schema=SCHEMA, count=len(rows), degree=degree, device=device,

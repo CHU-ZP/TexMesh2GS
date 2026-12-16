@@ -27,11 +27,20 @@ struct Frames{Dev<double> triangles;Dev<Frame> data;int n;};
 #else
 struct Frames{std::vector<double> triangles;const Frame* data;int n;};
 #endif
+#ifndef M2G_CPU
+__host__
+#endif
 M2G_DEVICE inline P3 sub(P3 a,P3 b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
 M2G_DEVICE inline P3 cross(P3 a,P3 b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
+#ifndef M2G_CPU
+__host__
+#endif
 M2G_DEVICE inline double dot(P3 a,P3 b){return (a.x*b.x+a.y*b.y)+a.z*b.z;}
 M2G_DEVICE inline double length(P3 a){return sqrt(dot(a,a));}
 M2G_DEVICE inline P3 divide(P3 a,double d){return {a.x/d,a.y/d,a.z/d};}
+#ifndef M2G_CPU
+__host__
+#endif
 M2G_DEVICE inline P3 load3(const double*p){return {p[0],p[1],p[2]};}
 M2G_KERNEL void frames_kernel(M2G_INDEX_ARG(i) const double* tri,int n,Frame* frames,int* status){
  M2G_INDEX(i,n);
@@ -192,3 +201,221 @@ M2G_API int m2g_pack_rows(void* ptr,const int* faces,const double* center,const 
  }catch(const std::exception& e){last_error=e.what();return -1;}
 }
 #endif
+
+// Adaptive surface sampling. Build disjoint patches from actual mesh edges,
+// then evaluate each patch in parallel on the same device as the frame cache.
+#include <algorithm>
+#include <numeric>
+namespace {
+struct Edge {
+    uint64_t key;
+    int corner;
+};
+struct Pool {
+    int representative;
+    double area, cov[4];
+};
+struct Cell {
+    double level, pos[3], normal[3];
+    bool matches(const Cell& other) const {
+        if (level != other.level) return false;
+        for (int k=0; k<3; ++k)
+            if (pos[k] != other.pos[k] || normal[k] != other.normal[k]) return false;
+        return true;
+    }
+};
+int leader(int i, int* parent) {
+    while (i != parent[i]) {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    return i;
+}
+#ifndef M2G_CPU
+__host__
+#endif
+M2G_DEVICE inline P3 centroid(const double* t) {
+    return {(t[0]+t[3]+t[6])/3.,(t[1]+t[4]+t[7])/3.,(t[2]+t[5]+t[8])/3.};
+}
+M2G_KERNEL void pool_kernel(M2G_INDEX_ARG(i) const double* tri, const Frame* f,
+                            const int* ids, const int* starts, int count, Pool* output) {
+    M2G_INDEX(i,count);
+    int lo=starts[i], hi=starts[i+1];
+    double area=0.;
+    P3 center{};
+    for (int j=lo; j<hi; ++j) {
+        int k=ids[j];
+        const double w=f[k].area;
+        P3 p=centroid(tri+9*k);
+        center.x+=w*p.x; center.y+=w*p.y; center.z+=w*p.z;
+        area+=w;
+    }
+    center=divide(center,area);
+    double best=CUDART_INF;
+    int rep=ids[lo];
+    for (int j=lo; j<hi; ++j) {
+        P3 d=sub(centroid(tri+9*ids[j]),center);
+        double err=dot(d,d);
+        if (err<best) {best=err; rep=ids[j];}
+    }
+    // Parallel axis theorem around a real source point. Keep barycentrics
+    // on that triangle so the same metadata also works for SH relighting.
+    const double* basis=f[rep].basis;
+    P3 u={basis[0],basis[2],basis[4]},v={basis[1],basis[3],basis[5]};
+    P3 origin=centroid(tri+9*rep);
+    double xx=0.,xy=0.,yy=0.;
+    for (int j=lo; j<hi; ++j) {
+        int k=ids[j];
+        const double* t=tri+9*k;
+        P3 p=centroid(t), d=sub(p,origin);
+        double x=dot(d,u), y=dot(d,v);
+        double a=x*x,b=x*y,c=y*y;
+        for (int l=0; l<3; ++l) {
+            d=sub(load3(t+3*l),p);
+            x=dot(d,u); y=dot(d,v);
+            a+=x*x/12.; b+=x*y/12.; c+=y*y/12.;
+        }
+        double w=f[k].area/area;
+        xx+=w*a; xy+=w*b; yy+=w*c;
+    }
+    output[i]={rep,area,{xx,xy,xy,yy}};
+}
+
+// Match optical depth integrated over the ellipse using the inverse of
+// Li2 on [0,.99]. A single table serves every material in the job.
+M2G_KERNEL void coverage_kernel(M2G_INDEX_ARG(i) float* rows, int n, const double* rho,
+                              const double* areas, const double* alpha, const double* table) {
+    M2G_INDEX(i,n);
+    float* r=rows+17*i;
+    double x=exp(double(r[10])),y=exp(double(r[11]));
+    double k=1.-.16*fmin(1.,fmax(0.,x*rho[i]-1.));
+    x*=k; y*=k;
+    double a=alpha?fmin(1.,fmax(0.,alpha[i])):1.;
+    double o=.99, spread=1.;
+    if (a<1.) {
+        spread=(a*.99>.005 && a*.99<.94)?1.25:1.;
+        double target=-log1p(-a)*areas[i]/(6.283185307179586*x*y*spread*spread);
+        if (target<table[4096]) {
+            int lo=0,hi=4096;
+            while (hi-lo>1) {
+                int m=(lo+hi)/2;
+                if (table[m]<=target) lo=m;
+                else hi=m;
+            }
+            o=(lo+(target-table[lo])/(table[hi]-table[lo]))*(.99/4096.);
+        }
+    }
+    double t=.30+.48*fmax(0.,1.-2.*y/x);
+    double p=x*rho[i],q=y*rho[i];
+    double w=(p/hypot(p,t))*(q/hypot(q,t));
+    o=fmin(.99,fmax(1.e-6,o*fmax(w,p>1.8?.12:.01)));
+    r[9]=float(log(o/(1.-o)));
+    r[10]+=float(log(k*spread));
+    r[11]+=float(log(k*spread));
+    r[12]+=float(log(k));
+}
+}
+
+M2G_API int m2g_surface_groups(void* handle, int start, int n, const double* rho,
+    void* host_frames, const double* tri, const int* vertices, const float* uv,
+    uint8_t* edges, int* representative, int* ids, int* offsets) {
+    try {
+        auto cache=static_cast<Frames*>(handle);
+        auto frames=static_cast<Frame*>(host_frames);
+        if (!cache || start<0 || n<1 || n>262144 || start>cache->n-n)
+            throw std::runtime_error("Invalid surface block");
+        std::vector<Cell> cells(n);
+        std::vector<Edge> links;
+        links.reserve(3*n);
+        std::vector<int> parent(n),sizes(n,1);
+        std::iota(parent.begin(),parent.end(),0);
+        std::fill(representative,representative+n,-1);
+        const P3 origin=centroid(tri);
+        for (int i=0; i<n; ++i) {
+            auto& f=frames[i];
+            double longest=2.*f.area/std::min({f.alt[0],f.alt[1],f.alt[2]});
+            bool small=longest*rho[i]<1.6;
+            Cell& c=cells[i];
+            c.level=std::numeric_limits<double>::infinity();
+            if (small) {
+                c.level=std::nearbyint(2.*std::log2(rho[i]));
+                double scale=std::exp2(.5*c.level)/1.35;
+                P3 p=sub(centroid(tri+i*9),origin);
+                c.pos[0]=std::floor(p.x*scale); c.pos[1]=std::floor(p.y*scale);
+                c.pos[2]=std::floor(p.z*scale);
+                for (int j=0; j<3; ++j) c.normal[j]=std::nearbyint(2.*f.normal[j]);
+            }
+            if (!small && uv) continue;
+            for (int j=0; j<3; ++j) {
+                uint32_t a=vertices[3*i+j],b=vertices[3*i+(j+1)%3];
+                links.push_back({(uint64_t(std::min(a,b))<<32)|std::max(a,b),3*i+j});
+            }
+        }
+        std::sort(links.begin(),links.end(),[](Edge a,Edge b){return a.key<b.key;});
+        for (size_t j=0,k; j<links.size(); j=k) {
+            k=j+1;
+            while (k<links.size() && links[k].key==links[j].key) ++k;
+            if (k-j!=2) continue;
+            int a=links[j].corner,b=links[j+1].corner,i=a/3,l=b/3;
+            int an=3*i+(a+1)%3,bn=3*l+(b+1)%3;
+            if (vertices[a]!=vertices[bn] || vertices[b]!=vertices[an]) continue;
+            if (uv && (uv[2*a]!=uv[2*bn] || uv[2*a+1]!=uv[2*bn+1] ||
+                       uv[2*b]!=uv[2*an] || uv[2*b+1]!=uv[2*an+1])) continue;
+            if (dot(load3(frames[i].normal),load3(frames[l].normal))<.985) continue;
+            edges[i]&=~(1<<(a%3)); edges[l]&=~(1<<(b%3));
+            if (!std::isfinite(cells[i].level) || !cells[i].matches(cells[l])) continue;
+            int x=leader(i,parent.data()),y=leader(l,parent.data());
+            if (x!=y) {
+                if (sizes[x]<sizes[y]) std::swap(x,y);
+                sizes[x]+=sizes[y]; parent[y]=x;
+            }
+        }
+        int count=0;
+        offsets[0]=0;
+        for (int i=0; i<n; ++i) if (parent[i]==i && sizes[i]>1) {
+            offsets[count+1]=offsets[count]+sizes[i];
+            sizes[i]=offsets[count++]; // next insertion position for the component
+        } else if (parent[i]==i) sizes[i]=-1;
+        if (!count) return 0;
+        for (int i=0; i<n; ++i) {
+            int root=leader(i,parent.data());
+            if (sizes[root]>=0) ids[sizes[root]++]=i;
+        }
+        std::vector<Pool> pools(count);
+#ifdef M2G_CPU
+        m2g_cpu_rows(count,[&](int i){pool_kernel(i,tri,frames,ids,offsets,count,pools.data());});
+#else
+        Dev<int> index,starts;
+        Dev<Pool> out;
+        index.put(ids,offsets[count]); starts.put(offsets,count+1); out.reserve(count);
+        pool_kernel<<<(count+127)/128,128>>>(cache->triangles.p+size_t(start)*9,
+            cache->data.p+start,index.p,starts.p,count,out.p);
+        ck(cudaGetLastError()); out.get(pools.data(),count);
+#endif
+        for (int i=0; i<count; ++i) {
+            const Pool& p=pools[i];
+            int rep=p.representative;
+            representative[i]=rep;
+            frames[rep].area=p.area;
+            std::copy(p.cov,p.cov+4,frames[rep].cov);
+        }
+        return count;
+    } catch(const std::exception& e) {last_error=e.what();return -1;}
+}
+
+M2G_API int m2g_surface_opacity(float* rows, int n, const double* rho, const double* areas,
+                                const double* alpha, const double* table) {
+    try {
+        if (n<=0) return 0;
+#ifdef M2G_CPU
+        m2g_cpu_rows(n,[&](int i){coverage_kernel(i,rows,n,rho,areas,alpha,table);});
+#else
+        Dev<float> r; Dev<double> density,area,mask,lut;
+        r.put(rows,size_t(n)*17); density.put(rho,n); area.put(areas,n);
+        if (alpha) {mask.put(alpha,n); lut.put(table,4097);}
+        coverage_kernel<<<(n+127)/128,128>>>(r.p,n,density.p,area.p,mask.p,lut.p);
+        ck(cudaGetLastError()); r.get(rows,size_t(n)*17);
+#endif
+        return 0;
+    } catch(const std::exception& e) {last_error=e.what();return -1;}
+}

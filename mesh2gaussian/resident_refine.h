@@ -10,7 +10,7 @@ struct RefineRoot {
 struct RefineAnchor {double x,y,z,log_distance;};
 struct RefineConfig {
  double support,focal_detail,rmax,rmin,min_area,min_uv,rms2,radius_factor,min_child,aspect;
- int anchors,max_depth,constant_distance;
+ int anchors,max_depth,constant_distance,adaptive_edges;
  double constant[3];
 };
 struct RefineView {const Level* levels;const double* weights;int n,w,h,boundary;};
@@ -76,11 +76,28 @@ __global__ void refine_wave(const Leaf* current,int n,const RefineRoot* roots,
  double extent=6.*(a+d+hypot(a-d,2.*b));
  double rr=cfg.radius_factor*sqrt(fmax(0.,extent))*rho;
  double area_px=p.m[0]*rho*rho;
- if(!isfinite(rr)||adjacent(rr,cfg.rmax)||
+ double limit=cfg.rmax;
+ if(cfg.adaptive_edges && rr>=8. && rr<=24.){
+  // For plain surfaces the unused UV transform carries the root edges.
+  // Vertex zero is the origin of the local tangent frame.
+  const double* v=root.mapping;
+  int mask=int(v[0]);
+  for(int j=0;j<3;++j){
+   if(!(mask&(1<<j)))continue;
+   int k=(j+1)%3;
+   double x=j?v[2*j]:0., y=j?v[2*j+1]:0.;
+   double nx=y-(k?v[2*k+1]:0.),ny=(k?v[2*k]:0.)-x;
+   double dist=nx*(p.m[1]-x)+ny*(p.m[2]-y);
+   double variance=nx*nx*a+2.*nx*ny*b+ny*ny*d;
+   double width=1.6*cfg.radius_factor*sqrt(12.)/3.;
+   if(dist*dist<width*width*variance){limit=8.;break;}
+  }
+ }
+ if(!isfinite(rr)||adjacent(rr,limit)||
     (display.levels&&(adjacent(rr,cfg.rmin)||adjacent(area_px,cfg.min_area)))){
   save_exception(p,bad,c);return;
  }
- bool geom=rr>cfg.rmax,texture=false,queried=false;
+ bool geom=rr>limit,texture=false,queried=false;
  double st[NC]={};
  if(!geom&&display.levels&&rr>cfg.rmin&&area_px>cfg.min_area){
   double span=projected_uv_span(p.node,root.mapping,display.w,display.h);
@@ -130,10 +147,10 @@ template<class T>void grow(Dev<T>& b,size_t n){
  if(n>b.cap){size_t cap=256;while(cap<n)cap*=2;b.reserve(cap);}
 }
 }
-M2G_API int m2g_resident_refine(void* display,void* linear,const void* input,int n,
+M2G_API int m2g_resident_refine_with_progress(void* display,void* linear,const void* input,int n,
  const double* roots,const double* anchors,int anchor_count,const double* settings,const int* ints,
  const double* constant,int max_wave,void** good,int64_t* ngood,void** bad,int64_t* nbad,
- int64_t* stats,double* max_radius){
+ int64_t* stats,double* max_radius,void (*progress)(int64_t)){
  *good=nullptr;*bad=nullptr;*ngood=0;*nbad=0;
  try{
   if(n<=0)return 0;
@@ -141,7 +158,7 @@ M2G_API int m2g_resident_refine(void* display,void* linear,const void* input,int
   RefineConfig cfg{};
   cfg.support=settings[0];cfg.focal_detail=settings[1];cfg.rmax=settings[2];cfg.rmin=settings[3];cfg.min_area=settings[4];
   cfg.min_uv=settings[5];cfg.rms2=settings[6];cfg.radius_factor=settings[7];cfg.min_child=settings[8];cfg.aspect=settings[9];
-  cfg.anchors=anchor_count;cfg.max_depth=ints[0];cfg.constant_distance=ints[1];
+  cfg.anchors=anchor_count;cfg.max_depth=ints[0];cfg.constant_distance=ints[1];cfg.adaptive_edges=ints[2];
   for(int k=0;k<3;++k)cfg.constant[k]=constant[k];
   static thread_local RefineScratch scratch;
   auto& s=scratch;grow(s.a,n);s.a.put(static_cast<const Leaf*>(input),n);
@@ -174,6 +191,7 @@ M2G_API int m2g_resident_refine(void* display,void* linear,const void* input,int
     ck(cudaGetLastError());size_t pos=finished.size();finished.resize(pos+c.done);s.compact.get(finished.data()+pos,c.done);
    }
    if(c.bad){size_t pos=exceptions.size();exceptions.resize(pos+c.bad);s.bad.get(exceptions.data()+pos,c.bad);}
+   if(progress && c.done) progress(static_cast<int64_t>(finished.size()));
    active=c.next;std::swap(cur,next);
   }
   if(!finished.empty()){
@@ -186,6 +204,13 @@ M2G_API int m2g_resident_refine(void* display,void* linear,const void* input,int
   }
   *ngood=finished.size();*nbad=exceptions.size();return 0;
  }catch(const std::exception& e){std::free(*good);std::free(*bad);*good=nullptr;*bad=nullptr;last_error=e.what();return -1;}
+}
+M2G_API int m2g_resident_refine(void* display,void* linear,const void* input,int n,
+ const double* roots,const double* anchors,int anchor_count,const double* settings,const int* ints,
+ const double* constant,int max_wave,void** good,int64_t* ngood,void** bad,int64_t* nbad,
+ int64_t* stats,double* max_radius){
+ return m2g_resident_refine_with_progress(display,linear,input,n,roots,anchors,anchor_count,
+     settings,ints,constant,max_wave,good,ngood,bad,nbad,stats,max_radius,nullptr);
 }
 M2G_API void m2g_resident_free(void* p){std::free(p);}
 #endif
