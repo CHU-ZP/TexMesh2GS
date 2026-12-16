@@ -53,12 +53,17 @@ def evaluated_mesh_objects(depsgraph):
             yield obj, obj.evaluated_get(depsgraph)
 
 
-def extract_scene():
+def extract_scene(object_name=None):
     depsgraph = bpy.context.evaluated_depsgraph_get()
     groups = {}
     object_bounds = []
     objects = []
-    for obj, evaluated in evaluated_mesh_objects(depsgraph):
+    if object_name is None:
+        meshes = evaluated_mesh_objects(depsgraph)
+    else:
+        obj = bpy.context.scene.objects[object_name]
+        meshes = [(obj, obj.evaluated_get(depsgraph))]
+    for obj, evaluated in meshes:
         mesh = evaluated.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph)
         try:
             if not mesh.vertices or not mesh.polygons:

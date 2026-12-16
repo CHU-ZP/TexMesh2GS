@@ -73,7 +73,8 @@ class CudaFrameCache:
                 'cpu_packed_gaussians':self.pack_cpu_rows,'pack_status_counts':self.status_counts}
 class PackBuffer:
     """Output in original root order while keeping CUDA launches large."""
-    def __init__(self,cache,streams,sigma,opacity,buffered,batch_size=131072):
+    def __init__(self,cache,streams,sigma,opacity,buffered,batch_size=131072,surface=None,sink=None):
+        self.surface=surface;self.sink=sink
         self.cache=cache;self.streams=streams;self.sigma=sigma;self.opacity=opacity;self.buffered=buffered
         self.batch_size=batch_size;self.pending=[];self.count=0;self.frozen=0;self.total=0
     def append(self,faces,m,c,col,leaf):
@@ -87,7 +88,15 @@ class PackBuffer:
         if not self.count:return
         faces,m,c,col,leaf=(np.concatenate(a) for a in zip(*self.pending,strict=True))
         rows,bary,boundary,nf=self.cache.pack(faces,m,c,col,leaf,self.sigma,self.opacity)
+        if self.surface is not None:
+            self.surface.finish(rows,faces,bary,leaf)
+        if self.sink is not None:
+            self.sink.write_rows(rows)
+        else:
+            self._write_metadata(rows,faces,bary,boundary)
+        self.frozen+=nf;self.total+=self.count;self.count=0;self.pending.clear()
+
+    def _write_metadata(self,rows,faces,bary,boundary):
         for stream,arr in zip(self.streams,(rows,faces.astype(np.int32,copy=False),bary,boundary),strict=True):
             if self.buffered:stream.write(memoryview(np.ascontiguousarray(arr)).cast('B'))
             else:arr.tofile(stream)
-        self.frozen+=nf;self.total+=self.count;self.count=0;self.pending.clear()

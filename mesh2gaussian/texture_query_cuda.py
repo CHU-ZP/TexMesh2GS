@@ -24,6 +24,8 @@ def library():
     l.m2g_query_direct_colors.argtypes=[V,V,I,V];l.m2g_query_direct_colors.restype=I
     l.m2g_resident_refine.argtypes=[V,V,V,I,V,V,I,V,V,V,I,ct.POINTER(V),ct.POINTER(ct.c_int64),ct.POINTER(V),ct.POINTER(ct.c_int64),V,ct.POINTER(ct.c_double)]
     l.m2g_resident_refine.restype=I
+    l.m2g_resident_refine_with_progress.argtypes = [*l.m2g_resident_refine.argtypes, V]
+    l.m2g_resident_refine_with_progress.restype = I
     l.m2g_resident_free.argtypes=[V];l.m2g_resident_free.restype=None
     return l
 

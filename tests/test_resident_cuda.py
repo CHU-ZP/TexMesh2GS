@@ -36,7 +36,10 @@ def test_resident_refinement_matches_host(constant,monkeypatch):
     # Exercise frontier spillage without depending on enormous scenes.
     monkeypatch.setattr(lo,"MAX_WAVE",64)
     st2=stats()
-    out=lo.refine(l,uv,a,m,C,tri[:,0],b,rho,vm,f,disp,pyr,rgb,const,st2,"cuda")
+    points = []
+    out=lo.refine(l,uv,a,m,C,tri[:,0],b,rho,vm,f,disp,pyr,rgb,const,st2,"cuda",
+                  progress=lambda count, stage="Sampling": points.append(count))
+    assert len(points) > 2 and points == sorted(points) and points[-1] == len(p)
     for x,y in zip(out,ref,strict=True):
         np.testing.assert_array_equal(x,y)
     for k in ("geometry_splits","texture_splits","texture_queries","numerical_stops"):

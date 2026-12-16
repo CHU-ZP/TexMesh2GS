@@ -10,7 +10,8 @@ COMPACT_DTYPE = np.dtype([
 ], align=True)
 assert COMPACT_DTYPE.itemsize == 88
 
-def resident_refine(initial, maps, base, basis, rho, vm, projection, display, pyramid, const, settings, stats):
+def resident_refine(initial, maps, base, basis, rho, vm, projection, display, pyramid, const, settings, stats,
+                    progress=None):
     """Return sorted-ready compact leaves and exceptional subtrees.
 
     Each material/mip batch belongs to a single mesh object. All its anchors
@@ -23,11 +24,16 @@ def resident_refine(initial, maps, base, basis, rho, vm, projection, display, py
     a, b = projection.offsets[i:i+2]
     logs = np.log(projection.distance[a:b])
     anchors = np.ascontiguousarray(np.column_stack((projection.anchors[a:b], logs)), np.float64)
+    edges = getattr(settings, "edges", None)
+    if edges is not None:
+        assert display is None
+        maps = initial["polygon"][:, :3].reshape(len(initial), 6).copy()
+        maps[:, 0] = edges
     roots = np.ascontiguousarray(np.column_stack((base, basis.reshape(-1, 6), rho, maps)), np.float64)
     params = np.array([projection.support[i], projection.focal*projection.detail,
                       settings.rmax, settings.rmin, settings.min_area, settings.min_uv,
                       settings.rms2, settings.radius_factor, settings.min_child, settings.aspect], np.float64)
-    ints = np.array([settings.max_depth, int(np.all(logs == logs[0]))], np.int32)
+    ints = np.array([settings.max_depth, int(np.all(logs == logs[0])), int(edges is not None)], np.int32)
     constant = np.ascontiguousarray(const, np.float64)
     disp = cached_pyramid(display) if display is not None else None
     lin = cached_pyramid(pyramid) if pyramid is not None else None
@@ -36,11 +42,12 @@ def resident_refine(initial, maps, base, basis, rho, vm, projection, display, py
     ngood, nbad = ct.c_int64(), ct.c_int64()
     counters = np.zeros(5, np.int64)
     radius = ct.c_double()
-    rc = lib.m2g_resident_refine(
+    callback = ct.CFUNCTYPE(None, ct.c_int64)(progress) if progress else None
+    rc = lib.m2g_resident_refine_with_progress(
         disp.handle if disp else None, lin.handle if lin else None, ptr(initial), len(initial),
         ptr(roots), ptr(anchors), len(anchors), ptr(params), ptr(ints), ptr(constant),
         settings.max_wave, ct.byref(good), ct.byref(ngood), ct.byref(bad), ct.byref(nbad),
-        ptr(counters), ct.byref(radius))
+        ptr(counters), ct.byref(radius), callback)
     if rc:
         raise RuntimeError("CUDA resident refinement: " + lib.m2g_query_error().decode())
     def array(p,n,dtype):

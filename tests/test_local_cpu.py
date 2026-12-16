@@ -88,7 +88,13 @@ def test_current_cpu_initializer_without_cuda(monkeypatch,tmp_path):
     monkeypatch.setattr(backend,'probe_cuda',fail)
     src=tmp_path/'demo.blend'
     subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'examples/make_demo.py'),str(src)],check=True)
-    result=mesh2gaussian.initialize_mesh2gaussian(src,tmp_path/'cpu',device='cpu',width=320)
+    events = []
+    result=mesh2gaussian.initialize_mesh2gaussian(src,tmp_path/'cpu',device='cpu',width=320,
+                                                progress=lambda *event: events.append(event))
+    assert any(event[0] == "Sampling" for event in events)
+    assert events[-2] == ("Writing Gaussian PLY", result["triangles"], result["triangles"],
+                          result["gaussians"])
+    assert events[-1] == ("Checking output",)
     assert result['device']=='cpu' and result['gaussians']>0 and result['camera_input'] is False
     assert result['model_point_limit'] is None
     f=np.load(tmp_path/'cpu/surface_metadata/face.npy')
@@ -103,3 +109,16 @@ def test_current_cpu_initializer_without_cuda(monkeypatch,tmp_path):
         a=PlyData.read(tmp_path/'cpu/model.ply')['vertex'].data
         b=PlyData.read(tmp_path/'cuda/model.ply')['vertex'].data
         for k in a.dtype.names:np.testing.assert_allclose(a[k],b[k],atol=1e-6,rtol=1e-6)
+
+
+def test_empty_sampling_reports_detail(tmp_path, monkeypatch):
+    import mesh2gaussian
+    from mesh2gaussian import local_observation
+    src = tmp_path / "demo.blend"
+    subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "examples/make_demo.py"),
+                    str(src)], check=True)
+    monkeypatch.setattr(local_observation, "face_uniform", lambda ids, seed: np.ones(len(ids)))
+    with pytest.raises(ValueError, match="No Gaussians sampled at Detail 0.001. Increase Detail"):
+        mesh2gaussian.initialize_mesh2gaussian(src, tmp_path / "empty", device="cpu", detail=.001)
+    assert not (tmp_path / "empty").exists()
+    assert not list(tmp_path.glob(".empty.local-observation-*"))
