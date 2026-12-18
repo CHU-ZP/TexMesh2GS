@@ -1,8 +1,8 @@
-# TexMesh2GS
+# TexMesh2GS — 3D Gaussian Splatting from Textured Meshes
 
-TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It adapts surface sampling to local viewing distance and texture detail.
+TexMesh2GS converts textured Blender meshes to 3D Gaussian Splatting (3DGS) PLY files without training or camera poses. The [Blender add-on](docs/blender-addon.md) and [command-line tool](#quick-start) both support CPU and CUDA.
 
-[PBR-to-SH relighting](docs/pbr-sh-transfer.md) converts PBR materials and incident lighting into view-dependent Gaussian colors using shared spherical harmonic transfer matrices.
+TexMesh2GS samples the mesh more densely where the estimated viewing distance is shorter or the texture has finer detail. Its [PBR-to-SH relighting tools](docs/pbr-sh-transfer.md) use shared spherical harmonic transfer matrices to compute view-dependent splat colors from materials and lighting.
 
 Inspired by [Mesh2Gaussian](https://github.com/hwanhuh/mesh2gaussian) and [Mesh2Splat](https://github.com/electronicarts/mesh2splat).
 
