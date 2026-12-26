@@ -28,6 +28,7 @@ class SurfaceOptions:
     adaptive: bool = True
     textures: object = None
     raw: tuple | None = None
+    scene: object = None
 
 
 def limit_distance(field, geometry, area, extent, width, fov):
@@ -88,6 +89,8 @@ class Surface:
         self.rho = np.ascontiguousarray(rho, np.float64)
         self.uv = np.ascontiguousarray(uv, np.float32)
         self.groups = groups
+        if options.scene is not None:
+            options.scene.add_mesh(cache.triangles, groups, options.masks)
         self.edges = np.full(len(rho), 7, np.uint8)
         self.pooled = np.zeros(len(rho), bool)
         self.patches = {}
@@ -214,3 +217,5 @@ class Surface:
             rows['opacity'] = np.log(opacity / (1. - opacity))
         if not np.isfinite(rows.view(np.float32)).all():
             raise ValueError('Nonfinite surface sample')
+        if self.options.scene is not None:
+            self.options.scene.add_samples(faces, bary)

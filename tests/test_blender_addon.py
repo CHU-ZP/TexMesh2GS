@@ -166,6 +166,7 @@ def run_in_blender(package, python):
         assert other.name in log and "no UV" in log and "fully transparent" in log
         assert flat.name in log and "No nondegenerate" in log
         assert "Largest objects" in log and mat.name in log
+        assert log.count("Visibility: ") == 1
         if lighting:
             assert any(other.name in line and "Detail 0.35" in line for line in log.splitlines())
             assert log.count("Detail 0.35") == 1
@@ -272,6 +273,11 @@ def run_in_blender(package, python):
     triangle.from_pydata([(0.,0.,0.), (1.,0.,0.), (0.,1.,0.)], [], [(0,1,2)])
     solid = bpy.data.materials.new("Red")
     solid.diffuse_color = (1., 0., 0., 1.)
+    # New materials in Blender 5.3 already have a shader. Its Base Color
+    # is independent of the viewport display color.
+    if solid.node_tree:
+        shader = solid.node_tree.nodes["Principled BSDF"]
+        shader.inputs["Base Color"].default_value = (1., 0., 0., 1.)
     triangle.materials.append(solid)
     for i in range(26):
         instance = bpy.data.objects.new("Piece", triangle)

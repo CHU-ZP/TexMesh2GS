@@ -1,6 +1,7 @@
 """Run the installed TexMesh2GS package outside the interactive Blender process."""
 
 import argparse
+from contextlib import ExitStack
 import importlib
 import inspect
 import json
@@ -14,6 +15,8 @@ import time
 def progress(stage, done=0, total=0, points=0, unit="faces", **extra):
     if stage in ("Finding nearby meshes", "Placing mesh probes"):
         unit = "meshes"
+    elif stage == "Checking visibility":
+        unit = "views"
     print("TexMesh2GS " + json.dumps(dict(stage=stage, done=done, total=total, points=points,
                                          unit=unit, **extra)),
           flush=True)
@@ -87,6 +90,7 @@ def convert(args, initialize, progress, warn):
         sampling = SurfaceOptions(masks, sink=args.sink, adaptive=not args.classic,
                                   object_name=names[args.object_name] if args.objects else None,
                                   textures=textures)
+    sampling.scene = args.mapping
     options = dict(device=args.device, detail=args.detail, progress=progress,
                    preserve_objects=args.objects != 1, scene_extent=args.scene_extent,
                    surface=sampling)
@@ -110,7 +114,13 @@ def run_conversion(args, initialize):
     if str(Path(__file__).parent) not in sys.path:
         sys.path.insert(0, str(Path(__file__).parent))
     warnings = 0
-    with (args.output.parent / "objects.txt").open("w", encoding="utf-8") as log:
+    from batch import SceneMapping
+    with ExitStack() as stack:
+        log = stack.enter_context((args.output.parent / "objects.txt").open("w", encoding="utf-8"))
+        # Joint world lighting already runs the regular initialization before relighting.
+        args.mapping = (SceneMapping(stack, args.output.parent)
+                        if args.objects or not args.world_lighting else None)
+
         def record(text, warning=False):
             nonlocal warnings
             if warning:
@@ -144,6 +154,8 @@ def run_conversion(args, initialize):
                     if count != args.sink.count:
                         raise ValueError("Inconsistent streamed point count")
                     args.sink.header()
+                count = args.mapping.finish(args.output / "model.ply", args.sink, args.device,
+                                            progress, record)
         record(f"Cycles bakes: {args.cache.bakes}, reused: {args.cache.hits}")
         record(f"Total: {count:,} Gaussians, {warnings} warnings")
     progress("Complete", points=count, warnings=warnings)
@@ -164,15 +176,16 @@ def main(argv=None):
     try:
         from mesh2gaussian import __version__, initialize_local_observation
         importlib.import_module("mesh2gaussian.local_observation")
+        importlib.import_module("mesh2gaussian.visibility")
         if args.device == "cuda" and args.world_lighting:
             import torch
             if not torch.cuda.is_available():
                 raise RuntimeError("World lighting on CUDA requires a CUDA build of PyTorch.")
     except ImportError as exc:
-        raise RuntimeError(f"Check that Backend Python has mesh2gs and its dependencies. {exc}") from exc
+        raise RuntimeError(f"Install mesh2gs 1.7 or newer and its dependencies in Backend Python. {exc}") from exc
 
     if "surface" not in inspect.signature(initialize_local_observation).parameters:
-        raise RuntimeError("Install the matching mesh2gs backend for TexMesh2GS 1.3 or newer.")
+        raise RuntimeError("Install the matching mesh2gs backend for TexMesh2GS 1.4 or newer.")
     if args.source or args.objects:
         run_conversion(args, initialize_local_observation)
     else:

@@ -3,7 +3,7 @@
 TexMesh2GS converts textured Blender meshes into 3D Gaussians without training. It estimates local observation distances from mesh geometry and free space, then adaptively subdivides triangles using projected pixel size and covariance-weighted texture variation.
 
 - Camera-free initialization with automatic detail control.
-- CPU and CUDA backends using the same algorithm.
+- Automatic visibility checks to reduce color bleeding through thin surfaces on CPU and CUDA.
 - Source-triangle and barycentric correspondence for each Gaussian.
 - PBR-to-SH relighting using illumination-independent materials and reusable spherical harmonic transfer matrices.
 
@@ -30,7 +30,7 @@ pip install "mesh2gs[pbr-cuda]"
 ## Usage
 
 ```bash
-texmesh2gs scene.blend --output-dir output --detail 1 --device auto
+texmesh2gs scene.blend --output-dir output
 ```
 
 Use `--device cpu` or `--device cuda` to select a backend. The output includes `model.ply` and source-triangle correspondence data.

@@ -5,7 +5,6 @@ import os
 import shutil
 import time
 from argparse import Namespace
-from heapq import heappush, heappushpop
 
 
 class PlyStream:
@@ -19,6 +18,7 @@ class PlyStream:
         self.stream = stream
         self.count = 0
         self.header()
+        self.header_size = self.stream.tell()
 
     def header(self):
         # Reserve space in a legal PLY comment so even strict vertex-count
@@ -47,6 +47,89 @@ class PlyStream:
         self.count += count
 
 
+class SceneMapping:
+    """Spool geometry and point mappings across snapshots, without keeping Blender objects."""
+
+    def __init__(self, stack, folder):
+        from tempfile import TemporaryFile
+
+        self.triangles, self.opaque, self.faces, self.bary = [
+            stack.enter_context(TemporaryFile(dir=folder)) for _ in range(4)]
+        self.offset = self.total = 0
+
+    def add_mesh(self, triangles, groups, masks):
+        import numpy as np
+        from mesh2gaussian.visibility import opaque_faces
+
+        self.offset = self.total
+        self.total += len(triangles)
+        if self.total > np.iinfo(np.int32).max // 3:
+            raise ValueError("Too many triangles for visibility queries")
+        np.asarray(triangles, np.float64).tofile(self.triangles)
+        opaque_faces(groups, len(triangles), masks).tofile(self.opaque)
+
+    def add_samples(self, faces, bary):
+        import numpy as np
+
+        (faces.astype(np.int32, copy=False) + self.offset).tofile(self.faces)
+        np.asarray(bary, np.float64).tofile(self.bary)
+
+    def finish(self, path, merged, device, progress, record, objects=()):
+        """Check the full scene once, including surfaces in different input batches."""
+        import numpy as np
+        from mesh2gaussian.visibility import refine
+
+        dtype = np.dtype([(key, "<f4") for key in merged.fields])
+        if (self.faces.tell() != merged.count * 4 or self.bary.tell() != merged.count * 16
+                or path.stat().st_size != merged.header_size + merged.count * dtype.itemsize):
+            raise ValueError("Inconsistent merged point mapping")
+        rows = np.memmap(path, mode="r", dtype=dtype, offset=merged.header_size)
+        plan = refine(np.memmap(self.triangles, mode="r", dtype=np.float64).reshape(-1, 3, 3),
+                      np.memmap(self.opaque, mode="r", dtype=np.int32), rows,
+                      np.memmap(self.faces, mode="r", dtype=np.int32),
+                      np.memmap(self.bary, mode="r", dtype=np.float64).reshape(-1, 2),
+                      "cuda:0" if device == "cuda" else "cpu", progress)
+        if not plan.count:
+            raise ValueError("Visibility refinement removed every Gaussian")
+        info = plan.report()
+        record(f"Visibility: {plan.probes} views, {info['removed']:,} removed, "
+               f"{info['shrunk']:,} shrunk, {info['subdivided']:,} subdivided")
+        if info["removed"] or info["shrunk"] or info["subdivided"]:
+            progress("Writing refined PLY")
+            refined = path.with_suffix(".tmp")
+            with refined.open("wb") as stream:
+                result = PlyStream(stream, len(merged.fields) > 17)
+                for _, block, _ in plan.blocks(rows):
+                    stream.write(memoryview(block).cast("B"))
+                    result.count += len(block)
+                if result.count != plan.count:
+                    raise ValueError("Inconsistent refined point count")
+                result.header()
+            del rows
+            refined.replace(path)
+
+        # Report final counts even when a visible surface hides an entire object.
+        cursor = 0
+        largest = []
+        for index, (name, count, elapsed, detail, materials) in enumerate(objects, 1):
+            end = cursor + count
+            first, last = np.searchsorted(plan.parents, [cursor, end])
+            final = int(plan.keep[cursor:end].sum() + 9 * (last - first))
+            record(f"{index}/{len(objects)}  {name}  {final:,} Gaussians  "
+                   f"{elapsed:.2f}s  Detail {detail:g}")
+            if final != count:
+                progress("Updating object counts", completed=index, object_points=final)
+            if final:
+                largest.append((final, name, materials))
+            cursor = end
+        if objects:
+            record("\nLargest objects by Gaussian count (source material slots)")
+            for count, name, materials in sorted(largest, reverse=True)[:10]:
+                record(f"{count:,}  {name}  {materials}")
+            progress("Finalizing scene", completed=len(objects))
+        return plan.count
+
+
 def wait_for_input(folder, parent):
     marker = folder / "ready.json"
     while not marker.exists():
@@ -58,7 +141,7 @@ def wait_for_input(folder, parent):
 
 def run(args, convert, progress, record):
     parent = os.getppid()
-    largest = []
+    objects = []
     args.output.mkdir()
     with (args.output / "model.ply").open("wb") as out:
         merged = PlyStream(out, args.world_lighting)
@@ -105,12 +188,8 @@ def run(args, convert, progress, record):
                     raise RuntimeError(f"{name}: {exc}") from exc
                 count = merged.count - previous
                 index += 1
-                record(f"{index}/{args.objects}  {name}  {count:,} Gaussians  "
-                       f"{time.monotonic() - start:.2f}s  Detail {part.detail:g}")
-                if count:
-                    entry = (count, name, ", ".join(item["materials"]) or "Default material")
-                    push = heappush if len(largest) < 10 else heappushpop
-                    push(largest, entry)
+                objects.append((name, count, time.monotonic() - start, part.detail,
+                                ", ".join(item["materials"]) or "Default material"))
                 progress("Object complete" if count else "Object skipped", points=merged.count,
                          name=name, completed=index, object_points=count)
             part.prepared = None
@@ -124,7 +203,5 @@ def run(args, convert, progress, record):
         merged.header()
         if expected != merged.stream.tell() + merged.count * len(merged.fields) * 4:
             raise ValueError("Unexpected final PLY size.")
-    record("\nLargest objects by Gaussian count (source material slots)")
-    for count, name, materials in sorted(largest, reverse=True):
-        record(f"{count:,}  {name}  {materials}")
-    return merged.count
+    return args.mapping.finish(args.output / "model.ply", merged, args.device,
+                               progress, record, objects)

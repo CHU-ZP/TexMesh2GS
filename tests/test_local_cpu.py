@@ -97,6 +97,10 @@ def test_current_cpu_initializer_without_cuda(monkeypatch,tmp_path):
     assert events[-1] == ("Checking output",)
     assert result['device']=='cpu' and result['gaussians']>0 and result['camera_input'] is False
     assert result['model_point_limit'] is None
+    vis = result['visibility']
+    assert vis['input_gaussians'] - vis['removed'] + 8 * vis['subdivided'] == result['gaussians']
+    from mesh2gaussian.io import digest
+    assert digest(tmp_path/'cpu/model.ply') == result['model_sha256']
     f=np.load(tmp_path/'cpu/surface_metadata/face.npy')
     assert len(f)==result['gaussians'] and int(f.min())>=0
     if CUDA:

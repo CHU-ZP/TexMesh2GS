@@ -53,9 +53,17 @@ Fit one Gaussian to each retained leaf region.
 - **Opacity:** 0.99.
 - **Color:** area-averaged, filtered linear RGB, converted to sRGB for SH0 encoding.
 
-Save the Gaussian PLY and source-triangle correspondence, including barycentric coordinates, evaluated triangle geometry and UVs.
+## 5. Surface visibility
 
-## 5. PBR-to-SH relighting
+The converter traces rays along each Gaussian's normal in both directions to find nearby opaque surfaces. If it finds no contacts, it can write the model immediately. Otherwise it generates up to 156 views at 192 × 192 pixels, including views inside rooms. For each pixel, the first mesh intersection identifies the visible surface.
+
+The converter projects Gaussians into each view and sorts them by center depth within 8 × 8 pixel tiles. A Gaussian with opacity $\alpha_i$ contributes a weight of $\alpha_i\prod_{j<i}(1-\alpha_j)$. The converter accumulates this weight separately for samples on the visible surface and samples leaking through it from a nearly parallel surface behind it. Coplanar neighbours count toward the visible surface.
+
+A Gaussian enclosed by opaque surfaces can be removed if it contributes little to its own visible surface. For exposed Gaussians with excessive leakage, the converter can shrink the tangent scales to 55% of their original values. A poorly observed side of a thin panel may be visible from other angles, so the converter can replace a leaking Gaussian there with nine smaller ones. All nine centers must lie inside the parent triangle. The children inherit the parent's color. Subdivision adds at most 3.5% of the initial point count.
+
+The converter writes the final Gaussian PLY and the matching source triangles, barycentric coordinates and UVs. The report records the initial count, the number of views and the number of removed, shrunk and subdivided Gaussians.
+
+## 6. PBR-to-SH relighting
 
 Store linear base color $c$, metallic $m$, roughness and shading normal. Four shared GGX transfer matrices $T_1,\ldots,T_4$, indexed by roughness, map incident SH coefficients $a$ to outgoing coefficients $s$:
 

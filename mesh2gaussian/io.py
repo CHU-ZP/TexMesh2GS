@@ -9,9 +9,13 @@ ATTRIBUTES = ['x', 'y', 'z', 'nx', 'ny', 'nz', 'f_dc_0', 'f_dc_1', 'f_dc_2',
 DTYPE = np.dtype([(key, '<f4') for key in ATTRIBUTES])
 SH_C0 = 0.28209479177387814
 
-def _write_ply_header(path: Path, count: int) -> np.memmap:
-    header = ('ply\nformat binary_little_endian 1.0\n' + f'element vertex {count}\n' +
+def ply_header(count: int) -> bytes:
+    return ('ply\nformat binary_little_endian 1.0\n' + f'element vertex {count}\n' +
               ''.join(f'property float {key}\n' for key in ATTRIBUTES) + 'end_header\n').encode('ascii')
+
+
+def _write_ply_header(path: Path, count: int) -> np.memmap:
+    header = ply_header(count)
     with path.open('wb') as stream:
         stream.write(header)
         stream.truncate(len(header) + count * DTYPE.itemsize)

@@ -2,7 +2,7 @@ bl_info = {
     "name": "TexMesh2GS",
     "description": "Convert selected meshes or a visible scene to a Gaussian PLY",
     "author": "TexMesh2GS contributors",
-    "version": (1, 3, 0),
+    "version": (1, 4, 0),
     "blender": (4, 2, 0),
     "location": "3D Viewport > Sidebar > TexMesh2GS",
     "category": "Import-Export",
@@ -272,7 +272,7 @@ class Job:
                 self.status = data["stage"]
                 self.done, self.total = data["done"], data["total"]
                 self.unit = data["unit"]
-                self.points = max(self.points, data["points"])
+                self.points = data["points"] if self.status == "Complete" else max(self.points, data["points"])
                 self.completed = data.get("completed", self.completed)
                 self.object_name = data.get("name", self.object_name)
                 self.warnings = data.get("warnings", self.warnings)

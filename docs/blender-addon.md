@@ -1,6 +1,6 @@
 # TexMesh2GS for Blender
 
-TexMesh2GS 1.3.0 converts selected meshes or the visible scene to one Gaussian PLY in world coordinates. The add-on runs the `mesh2gs` 1.6.0 backend in a separate Python process.
+TexMesh2GS 1.4.0 converts selected meshes or the visible scene to one Gaussian PLY in world coordinates. The add-on runs the `mesh2gs` 1.7.0 backend in a separate Python process.
 
 ## Installation
 
@@ -12,7 +12,7 @@ python blender_addon/build.py
 python -c "import sys; print(sys.executable)"
 ```
 
-If you already have the add-on ZIP and its matching wheel, install the wheel with `python -m pip install ./mesh2gs-1.6.0-py3-none-any.whl` and use the last command above to find the Python executable.
+If you already have the add-on ZIP and its matching wheel, install the wheel with `python -m pip install ./mesh2gs-1.7.0-py3-none-any.whl` and use the last command above to find the Python executable.
 
 1. In Blender 4.2, open **Edit → Preferences → Add-ons**. Choose **Install from Disk** from the upper-right menu, select `TexMesh2GS-Blender.zip` and keep **Enable on Install** checked.
 2. Expand **TexMesh2GS** and set **Backend Python** to the executable path printed above.
@@ -31,10 +31,10 @@ Choose a scope and a new **Output PLY** path in an existing directory. The desti
 
 Click **Convert Selected Meshes** or **Convert Visible Scene**. The add-on captures unsaved edits, evaluated modifiers, world transforms and materials. It reads queued meshes as the job progresses, so finish editing before you start. Changing the frame, scene or view layer, or removing or renaming a queued object, can interrupt conversion.
 
-- **One by One** processes meshes independently in batches and writes their points to one temporary PLY. The largest mesh and its materials must fit in memory. Disable this option to estimate viewing distances across the full scene when it fits in memory. Preparing a full scene can pause the viewport.
-- **Adaptive Sampling** groups small connected triangles with matching materials, UVs and normals and samples sharp edges more densely. Both sampling and per-object conversion are enabled by default. The standalone CLI keeps its existing defaults.
+- **One by One** processes meshes independently in batches and writes their points to one temporary PLY. Disable this option to estimate viewing distances across the full scene when it fits in memory. Preparing a full scene can pause the viewport.
+- **Adaptive Sampling** groups small connected triangles with matching materials, UVs and normals and samples sharp edges more densely. Both sampling and per-object conversion are enabled by default. After sampling, the add-on checks visibility across all exported meshes, including objects from different batches. It uses temporary files for triangle and point mappings. The final check holds scene geometry and the projection data for one view in memory.
 - **Detail** starts at 1. A value of 2 halves the estimated viewing distance and can increase the point count and file size. If an object has no samples, try a higher value.
-- **Refine Large Surfaces** uses the scene bounds to adjust sampling on broad surfaces such as walls and floors. For a close-up, select the objects of interest, choose **Visible Scene** and enable **Custom Detail for Selection**. For example, setting **Selected Detail** to 4 can reduce color bleeding between a thin panel and its backing.
+- **Refine Large Surfaces** uses the scene bounds to adjust sampling on broad surfaces such as walls and floors. For a close-up, select the objects of interest, choose **Visible Scene** and enable **Custom Detail for Selection**. A higher value preserves finer texture detail on the selected objects.
 
 The panel shows the current stage, elapsed time and Gaussian count. Expand **Object Progress** in **One by One** mode to see queued, completed and skipped meshes. Click **Cancel** to stop. After conversion, **Open Output Folder** locates the PLY and **Open Object Report** shows counts, timings and warnings. Joint conversion produces a report when there are warnings. If conversion fails, use **Open Backend Log** to inspect the error.
 

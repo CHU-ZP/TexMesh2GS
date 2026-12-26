@@ -1,5 +1,5 @@
 {
-  "version": "texmesh2gs_local_observation_v1_20261208",
+  "version": "texmesh2gs_local_observation_v1_20261226",
   "device": "auto",
   "detail": 1.0,
   "reference_width": 1280,
@@ -18,6 +18,14 @@
   "max_depth": 32,
   "model_point_limit": null,
   "opacity": 0.99,
+  "visibility": {
+    "interior_locations": 24,
+    "exterior_views": 12,
+    "resolution": 192,
+    "tile_size": 8,
+    "tangent_shrink": 0.55,
+    "subdivision_growth_limit": 0.035
+  },
   "observation_estimation": {
     "anchor_count": [
       24,

@@ -3,11 +3,11 @@ from pathlib import Path
 from contextlib import ExitStack
 from collections import OrderedDict
 from types import SimpleNamespace
-import math,json,time,tempfile
+import math,json,time,tempfile,shutil
 import numpy as np
-from numpy.lib.format import open_memmap
 from . import surface as coverage
-from .io import DTYPE,_write_ply_header,digest
+from .io import digest
+from .visibility import finalize
 from .mesh_geometry import extract_geometry
 from .texture_pack_cuda import CudaFrameCache,PackBuffer
 from .texture_cuda import LEAF_DTYPE,CudaGeometry,cuda_direct_colors
@@ -235,7 +235,8 @@ def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None,device='c
        prefix=f'.{output.name}.local-observation-',dir=output.parent)))
    stage=work/'model'
    stage.mkdir()
-   paths=[work/f for f in ('rows.bin','faces.bin','bary.bin','boundary.bin')]
+   scratch=Path(workspace.enter_context(tempfile.TemporaryDirectory(prefix="mesh2gs-samples-")))
+   paths=[scratch/f for f in ('rows.bin','faces.bin','bary.bin','boundary.bin')]
   t0=time.perf_counter()
   vertex_ids=[] if adaptive else None
   if surface is None:
@@ -284,7 +285,13 @@ def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None,device='c
   if not keep.any():
    raise ValueError(f"No Gaussians sampled at Detail {detail:.5g}. Increase Detail and retry.")
   if sink is None:
-   np.savez(stage/'observation_field.npz',**field);(stage/'observation_report.json').write_text(json.dumps(prep,indent=2)+chr(10))
+   # ZIP rewrites local headers. Copy the completed archive sequentially to the output.
+   with tempfile.TemporaryFile() as archive:
+    np.savez(archive,**field)
+    archive.seek(0)
+    with (stage/'observation_field.npz').open('wb') as dest:
+     shutil.copyfileobj(archive,dest,length=1024*1024)
+   (stage/'observation_report.json').write_text(json.dumps(prep,indent=2)+chr(10))
   next_update = 0.
   def sampling_update(partial=0, stage="Sampling"):
    # A single face can produce millions of points before the next face batch.
@@ -350,8 +357,6 @@ def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None,device='c
     mc.trim()
     if gi%100==0 or gi+1==len(groups):print(mode,f'{last:,}/{len(tri):,} faces; {count:,} points; {stats["geometry_splits"]:,} geometry; {stats["texture_splits"]:,} texture',flush=True)
    pack.flush();assert pack.total==count
-  if progress:
-   progress("Writing Gaussian PLY", len(tri), len(tri), count)
   partition_seconds=time.perf_counter()-t0
   assert count==kept+stats['geometry_splits']+stats['texture_splits']
   if adaptive:
@@ -362,15 +367,18 @@ def initialize(source,output,detail=1.,width=1280,fov=70.,prepass=None,device='c
    return dict(gaussians=count,statistics=stats,triangles=len(tri),timings_seconds=dict(
        geometry_extract_and_frames=extract_seconds,observation_estimation=prep['seconds'],
        partition_texture_and_pack=partition_seconds,total=time.perf_counter()-start))
-  t0=time.perf_counter();md=stage/'surface_metadata';ply=_write_ply_header(stage/'model.ply',count);face=open_memmap(md/'face.npy',mode='w+',dtype=np.int32,shape=(count,));bary=open_memmap(md/'barycentric.npy',mode='w+',dtype=np.float64,shape=(count,2));boundary=open_memmap(md/'boundary.npy',mode='w+',dtype=np.bool_,shape=(count,))
-  for p,(dtype,sh),dest in zip(paths,[(DTYPE,(count,)),(np.int32,(count,)),(np.float64,(count,2)),(np.bool_,(count,))],(ply,face,bary,boundary),strict=True):
-   arr=np.memmap(p,dtype=dtype,mode='r',shape=sh)
-   for i in range(0,count,131072):dest[i:i+131072]=arr[i:i+131072]
-   dest.flush();del arr
+  t0=time.perf_counter()
+  cache.close()
+  count,visibility=finalize(stage,paths,tri,groups,surface.masks if surface else {},
+                            count,ray_device,progress,deferred=surface is not None and surface.scene is not None)
   if progress:
    progress("Checking output")
-  del dest,ply,face,bary,boundary;h=digest(stage/'model.ply');assert digest(source)==before
+  h=digest(stage/'model.ply');assert digest(source)==before
   report=dict(status='complete',method=mode,version=VERSION,device=device,source=str(source),source_sha256=before,model_sha256=h,triangles=len(tri),source_geometry=geo,gaussians=count,sampled_faces=kept,surface_area_world_units_squared=area,retained_surface_area_world_units_squared=retained_area,texture_rms=RMS,max_projected_3sigma_radius_pixels=RMAX,min_texture_3sigma_radius_pixels=RMIN,min_texture_projected_area_pixels=MIN_PIXEL_AREA,face_sampling_pixel_area=FACE_PIXEL_AREA,texture_filter='local observation-rate isotropic mipmap',detail=detail,observation_distance_scale=1./detail,reference_width=width,reference_horizontal_fov=fov,reference_focal_pixels=projection.focal,observation_distance_percentiles=prep['area_weighted_distance_percentiles'],camera_input=False,model_point_limit=None,mip_histogram=mip_hist,sigma_factor=SIGMA,opacity=.99,statistics=stats,prepass=prep,timings_seconds=dict(geometry_extract_and_frames=extract_seconds,observation_estimation=prep['seconds'],partition_texture_and_pack=partition_seconds,finalize_and_hash=time.perf_counter()-t0,total=time.perf_counter()-start+(prep['seconds'] if prepass is not None else 0.)),implementation_sha256=digest(Path(__file__)))
+  if visibility is not None:
+   report["visibility"]=visibility
+   report["timings_seconds"]["visibility"]=visibility["seconds"]
+   report["timings_seconds"]["finalize_and_hash"]-=visibility["seconds"]
   if adaptive:
    report.update(adaptive_surface=True,max_projected_3sigma_radius_pixels=coverage.INTERIOR_RADIUS,
                  face_sampling_pixel_area=None)
