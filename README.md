@@ -68,6 +68,20 @@ Increase `--detail` (also available as `--distance-scale`) to preserve finer det
 
 The command writes `model.ply` and source-triangle correspondence data. See the [algorithm](docs/algorithm.md).
 
+### Optional visibility refinement (experimental, CUDA)
+
+If colors from a wall bleed through a thin panel, try the [visibility refinement script](examples/visibility_refine.py). It compares mesh intersections with Gaussian contributions from up to 156 automatically generated views. It removes, shrinks or subdivides splats on opaque surfaces without training. Each child inherits its parent's color, so subdivision cannot recover missing texture detail.
+
+Run the following commands from the repository root with a CUDA build of PyTorch and a compatible CUDA Toolkit. The script reads the full CLI output directory, including `report.json` and `surface_metadata/`, before PBR relighting.
+
+```bash
+python -m pip install . "gsplat==1.5.3"
+texmesh2gs scene.blend --output-dir initial --device cuda
+python -m examples.visibility_refine initial refined
+```
+
+Choose a new directory for `refined`. The script preserves `initial` and writes `refined/model.ply`, updated triangle correspondences and a report with the number of splats changed. Compare both models from several angles, as some views can lose detail.
+
 ## License
 
 [GPL-3.0-only](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES).
